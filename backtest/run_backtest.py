@@ -3,12 +3,13 @@ import pandas as pd
 from backtest.backtesting import (
     prepare_day, evaluate_collar, prepare_options, settle_day, check_accounting,
 )
+from backtest.option_marks import mark_diagnostics
 from backtest.hedge import rebalance_options, rebalance_futures
 
 
 def run_backtest(dates, pricing_arguments, spot, smiles,
                  barrels=1_000_000, lot_size=1_000, *, sofr=None, payment_date=None,
-                 method="MonteCarlo", quotes=None):
+                 method="MonteCarlo", quotes=None, market_quotes=None):
     """
     INPUT:
         dates = unique trading dates in chronological order, starting at issue.
@@ -22,6 +23,7 @@ def run_backtest(dates, pricing_arguments, spot, smiles,
             discounting and cash_growth for interest on the previous cash balance.
         payment_date = collar payment date; required when sofr is provided.
         method = "MonteCarlo" for simulation or "mm" for moment matching.
+        market_quotes = optional raw quotes; model marks simulate settlement cash and funding.
         quotes = optional filtered option quotes, including ticker and expiration,
             used to select hedge options and calculate their delta and vega.
 
@@ -83,12 +85,17 @@ def run_backtest(dates, pricing_arguments, spot, smiles,
 
         # --- 3. Select options and value both new and existing holdings ---
         chosen_options, option_quotes, option_greeks, option_results = prepare_options(
-            today, contracts, spot, quotes, chosen_options, prev_option_tickers, delta_weights
+            today, contracts, spot, quotes, chosen_options, prev_option_tickers, delta_weights, market_quotes
         )
+
+        # Closing quotes use current raw bid/ask and the common valuation mark.
+        execution_quotes = today_quotes
+        if option_quotes:
+            execution_quotes = pd.DataFrame(option_quotes.values())
 
         # --- 4. Rebalance options, then cover the actual portfolio delta ---
         held_option_tickers, held_option_qty, option_execution_pnl = rebalance_options(
-            today, contracts, today_quotes, chosen_options, held_option_tickers,
+            today, contracts, execution_quotes, chosen_options, held_option_tickers,
             held_option_qty, vegas, option_results, barrels, lot_size
         )
         held_future_qty, execution_pnl = rebalance_futures(
@@ -104,6 +111,12 @@ def run_backtest(dates, pricing_arguments, spot, smiles,
             prev_cash, cash_growth, collar_value, prev_collar_value,
             execution_pnl, option_execution_pnl, barrels, lot_size
         )
+
+        option_results.update(mark_diagnostics(option_quotes, prev_option_tickers, held_option_tickers))
+        for contract, leg in zip(contracts, ("april", "may")):
+            ticker = held_option_tickers[contract]
+            for field in ("mark_source", "quote_date", "iv_date", "iv_extrapolated"):
+                option_results[f"held_{leg}_{field}"] = option_quotes[ticker][field] if ticker is not None else None
 
         daily_results.append({
             **option_results,
@@ -136,4 +149,5 @@ def run_backtest(dates, pricing_arguments, spot, smiles,
     result = pd.DataFrame(daily_results).set_index("date")
     # Check that cash flows reconcile with portfolio value changes.
     result["accounting_error"] = check_accounting(result)
+    result.attrs["strategy"] = "net_vega" if quotes is not None else "delta_only"
     return result

@@ -1,5 +1,30 @@
+import numpy as np
 import pandas as pd
 from models.black76 import implied_volatility
+
+
+def smile_nodes(quotes, *, time=None, skip_invalid=False):
+    """IV medie per strike, ordinate. Il chiamante seleziona data e scadenza.
+
+    time permette al fallback di usare la vita residua effettiva in anni.
+    La calibrazione ordinaria resta rigorosa; il fallback può scartare le IV
+    non invertibili e verifica poi di avere abbastanza strike utilizzabili.
+    """
+    nodes = []
+    for row in quotes.itertuples(index=False):
+        try:
+            iv = implied_volatility(
+                row.underlying_settlement, row.strike,
+                row.time_to_expiry_days / 365 if time is None else time,
+                row.settlement_price, row.option_type,
+            )
+        except ValueError:
+            if not skip_invalid:
+                raise
+            continue
+        if not skip_invalid or (np.isfinite(iv) and iv > 0):
+            nodes.append((row.strike, iv))
+    return pd.DataFrame(nodes, columns=['K', 'IV']).groupby('K').IV.mean().sort_index()
 
 
 def extract_smile(quotes):
@@ -24,28 +49,11 @@ def extract_smile(quotes):
 
         for day in sorted(contract_quotes["date"].unique()):
             daily_quotes = contract_quotes.loc[contract_quotes["date"] == day]
-            strikes = []
-            volatilities = []
-
-            for row in daily_quotes.itertuples(index=False):
-                volatility = implied_volatility(
-                        row.underlying_settlement,
-                        row.strike,
-                        row.time_to_expiry_days / 365,
-                        row.settlement_price,
-                        row.option_type,
-                )
-
-                strikes.append(row.strike)
-                volatilities.append(volatility)
-
-            daily_smile = pd.DataFrame({"K": strikes, "IV": volatilities})
-            daily_smile = daily_smile.groupby("K", as_index=False)["IV"].mean()
-            daily_smile = daily_smile.sort_values("K")
+            daily_smile = smile_nodes(daily_quotes)
 
             smiles[contract][day] = {
-                "K": daily_smile["K"].tolist(),
-                "IV": daily_smile["IV"].tolist(),
+                "K": daily_smile.index.tolist(),
+                "IV": daily_smile.tolist(),
             }
 
     return smiles

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import linregress
 
-from models.black76 import implied_volatility
+from models.extract_smile import smile_nodes
 
 
 def estimate_iv_beta(today, contract, proxy, quotes, window=60, min_obs=20):
@@ -36,18 +36,8 @@ def estimate_iv_beta(today, contract, proxy, quotes, window=60, min_obs=20):
         if pd.isna(lower) or pd.isna(upper):
             continue  # Do not extrapolate an ATM observation from a distant strike.
         nearby = daily.loc[daily["strike"].isin([lower, upper])]
-        values = []
-        for row in nearby.itertuples(index=False):
-            try:
-                iv = implied_volatility(row.underlying_settlement, row.strike,
-                                        row.time_to_expiry_days / 365,
-                                        row.settlement_price, row.option_type)
-                values.append((row.strike, iv))
-            except ValueError:
-                continue  # An invalid IV is missing data, never a zero volatility.
-        if not values:
-            continue
-        smile = pd.DataFrame(values, columns=["strike", "iv"]).groupby("strike")["iv"].mean()
+        # Same inversion and strike aggregation as calibration and model marks.
+        smile = smile_nodes(nearby, skip_invalid=True)
         if lower in smile.index and upper in smile.index:
             atm.at[day, ticker] = np.interp(future, smile.index, smile.values)
 

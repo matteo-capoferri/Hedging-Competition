@@ -26,6 +26,15 @@ def save_backtest_report(backtest, output_dir):
         # Monitoraggio contabile dei dati reali; le diagnostiche degli ordini sono nei test.
         "max_accounting_error_usd": float(backtest["accounting_error"].abs().max()),
     }
+    summary["strategy"] = backtest.attrs.get("strategy", "unspecified")
+    if "model_option_marks" in backtest:
+        summary["days_with_model_option_marks"] = int(backtest.model_option_marks.gt(0).sum())
+        summary["days_with_extrapolated_option_ivs"] = int(backtest.extrapolated_option_ivs.gt(0).sum())
+        summary["valuation_basis"] = (
+            "Current settlements; missing marks use same-day same-expiry Black IV. "
+            "Model marks also simulate futures-style cash settlement and funding. "
+            "Results with model marks require independent validation."
+        )
     (output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8"
     )

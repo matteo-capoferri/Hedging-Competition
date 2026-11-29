@@ -68,13 +68,13 @@ def main(data_dir=DATA_DIR, output_dir=Path("output/backtest"), hedging=HEDGING)
     sofr = prepare_sofr(SOFR_FILE, dates)
     arguments = {"Kp": collar_strike_mm, "Kc": CALL_STRIKE, "contracts": CONTRACTS}
     print("Hedging strategy:", hedging)
+    # Both strategies use the same unfiltered execution and settlement data.
+    market_quotes = pd.read_parquet(
+        data_dir / "unpivoted_bid_offer_train_clean.parquet",
+        columns=["date", "option_ticker", "settlement_price", "option_bid", "option_ask"],
+    )
+    market_quotes["date"] = pd.to_datetime(market_quotes["date"])
     if hedging == "put_call":
-        # Held options still need market prices when they fail the smile filters.
-        market_quotes = pd.read_parquet(
-            data_dir / "unpivoted_bid_offer_train_clean.parquet",
-            columns=["date", "option_ticker", "settlement_price", "option_bid", "option_ask"],
-        )
-        market_quotes["date"] = pd.to_datetime(market_quotes["date"])
         backtest = run_backtest_leg_hedging(
             dates, arguments, spot, smiles, quotes, sofr=sofr,
             payment_date=last_fixing, market_quotes=market_quotes,
@@ -82,7 +82,7 @@ def main(data_dir=DATA_DIR, output_dir=Path("output/backtest"), hedging=HEDGING)
     else:
         backtest = run_backtest(
             dates, arguments, spot, smiles, sofr=sofr,
-            payment_date=last_fixing, method="mm", quotes=quotes,
+            payment_date=last_fixing, method="mm", quotes=quotes, market_quotes=market_quotes,
         )
     # Controllo sui dati reali: monitora che strike e pricing MM siano coerenti all'apertura.
     initial_value_usd = 1_000_000 * backtest["collar_value_per_barrel"].iloc[0]

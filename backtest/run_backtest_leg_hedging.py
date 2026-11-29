@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.backtesting import prepare_day, select_option, evaluate_option, check_accounting
+from backtest.option_marks import mark_option, mark_diagnostics
 from backtest.hedge import rebalance_future, rebalance_option, target_futures
 from models.estimate_iv_beta import estimate_iv_beta
 from models.estimate_delta_beta import estimate_delta_beta
@@ -20,8 +21,8 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         spot, smiles, quotes = the same market data as the original backtest.
         sofr, payment_date = optional funding data and collar payment date.
         barrels, lot_size = collar notional and barrels per traded contract.
-        market_quotes = unfiltered quotes for marking/closing April options only.
-            If omitted, use quotes. May retains the original filtered-quote policy.
+        market_quotes = unfiltered current quotes for marking/closing all options.
+            Missing settlements are modelled and simulate cash settlement and funding.
     OUTPUT:
         result = daily P&L, costs and actual holdings for put, call and May hedge.
 
@@ -44,7 +45,6 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
     last_prices, last_weights = {}, {}
     histories = {ticker: rows.sort_values("date") for ticker, rows in quotes.groupby("option_ticker")}
     market_quotes = quotes if market_quotes is None else market_quotes
-    market_history = {ticker: rows.sort_values("date") for ticker, rows in market_quotes.groupby("option_ticker")}
     cash, previous_value = 0., 0.
     records = []
     for today in dates:
@@ -96,25 +96,17 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             excluded.append(underlying)
         chosen["may"] = option
 
-        # Mark both previous holdings and new candidates with the latest known quote.
+        # Current settlement or explicit same-day model mark; never a frozen price.
         tickers = set(ticker for ticker in held.values() if ticker is not None)
         tickers.update(option.option_ticker for option in chosen.values() if option is not None)
-        april_tickers = {held[n] for n in ("put", "call") if held[n] is not None}
-        april_tickers.update(chosen[n].option_ticker for n in ("put", "call") if chosen[n] is not None)
+        daily_market = market_quotes.loc[market_quotes.date == today]
         marks, greeks, iv_dates = {}, {}, {}
         for ticker in tickers:
-            history = market_history[ticker] if ticker in april_tickers else histories[ticker]
-            known = history.loc[(history.date <= today) & history.settlement_price.notna()]
-            marks[ticker] = known.iloc[-1]
-            if marks[ticker].date < today:
-                warnings.warn(f"{ticker} on {today:%Y-%m-%d}: using {marks[ticker].date:%Y-%m-%d}; no trade", RuntimeWarning)
-            # Reuse the latest invertible IV; execution marks need not pass smile filters.
-            iv_quote = histories[ticker].loc[histories[ticker].date <= today].iloc[-1]
-            marks[ticker] = marks[ticker].combine_first(iv_quote)
-            if (iv_quote.expiration-today).days <= 0:
-                raise ValueError(f"{ticker}: unclosed option reached expiry; settlement handling required")
-            greeks[ticker] = evaluate_option(today, iv_quote, spot, quotes)
-            iv_dates[ticker] = iv_quote.date
+            # History supplies contract metadata only; never executable prices.
+            metadata = histories[ticker].loc[histories[ticker].date <= today].iloc[-1]
+            marks[ticker], greek_quote = mark_option(today, metadata, daily, daily_market, spot)
+            greeks[ticker] = evaluate_option(today, greek_quote, spot, quotes)
+            iv_dates[ticker] = marks[ticker]['iv_date']
 
         # 4. Close a changed ticker first; failed closes keep the old hedge.
         option_cost = 0.
@@ -125,8 +117,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             report[f"{name}_status"] = "no_candidate" if option is None else "rebalanced"
             if held[name] is not None and held[name] != ticker:
                 closing = marks[held[name]]
-                if closing.date < today or not (np.isfinite(closing.option_bid)
-                    and np.isfinite(closing.option_ask) and 0 <= closing.option_bid <= closing.option_ask):
+                if closing.quote_date != today:
                     report[f"{name}_status"] = "missing_closing_quote"
                     continue
                 quantity[name], cost = rebalance_future(quantity[name], 0, closing.option_bid,
@@ -181,8 +172,11 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             report[f"held_{name}_ticker"] = held[name]
             report[f"held_{name}_quantity"] = quantity[name]
             report[f"held_{name}_iv_date"] = iv_dates.get(held[name])
-            report[f"held_{name}_quote_date"] = marks[held[name]].date if held[name] is not None else None
+            report[f"held_{name}_quote_date"] = marks[held[name]].quote_date if held[name] is not None else None
+            report[f"held_{name}_mark_source"] = marks[held[name]].mark_source if held[name] is not None else None
+            report[f"held_{name}_iv_extrapolated"] = marks[held[name]].iv_extrapolated if held[name] is not None else False
             report[f"{name}_target_vega"] = target_vegas[name]
+        report.update(mark_diagnostics(marks, old_held, held))
         records.append(dict(date=today, **report, collar_value_per_barrel=value,
             delta_april=deltas[0], delta_may=deltas[1], vega_april_per_barrel=vegas[0], vega_may_per_barrel=vegas[1],
             position_april=futures[contracts[0]], position_may=futures[contracts[1]],
@@ -194,32 +188,11 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         previous_value = value
     result = pd.DataFrame(records).set_index("date")
     result["accounting_error"] = check_accounting(result)
+    result.attrs["strategy"] = "put_call"
     return result
 
 
 if __name__ == "__main__":
-    from main import DATA_DIR, CONTRACTS, EMISSION_DATE, CALL_STRIKE, SOFR_FILE
-    from preprocessing.market_data import prepare_market_data
-    from preprocessing.build_calendar import build_calendar
-    from preprocessing.sofr import prepare_sofr
-    from models.extract_smile import extract_smile
-    from models.estimate_rho import estimate_rho
-    from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
-    from reporting.backtest_report import save_backtest_report
-
-    quotes, spot = prepare_market_data(DATA_DIR, EMISSION_DATE, CONTRACTS, all_options=True)
-    smiles = extract_smile(quotes.loc[quotes.actual_underlying_ticker.isin(CONTRACTS)])
-    _, future, steps = build_calendar(EMISSION_DATE, CONTRACTS)
-    strike = calculate_collar_strike_mm(spot.at[(EMISSION_DATE, CONTRACTS[0]), "settlement"],
-        spot.at[(EMISSION_DATE, CONTRACTS[1]), "settlement"], smiles, EMISSION_DATE, CONTRACTS,
-        future, steps, CALL_STRIKE, correlation=estimate_rho(EMISSION_DATE, spot, CONTRACTS))
-    dates = spot.index.get_level_values("date").unique().sort_values()
-    dates = dates[(dates >= EMISSION_DATE) & (dates <= future.date.max())]
-    market_quotes = pd.read_parquet(DATA_DIR / "unpivoted_bid_offer_train_clean.parquet",
-        columns=["date", "option_ticker", "settlement_price", "option_bid", "option_ask"])
-    market_quotes["date"] = pd.to_datetime(market_quotes["date"])
-    result = run_backtest_leg_hedging(dates, dict(Kp=strike, Kc=CALL_STRIKE, contracts=CONTRACTS),
-        spot, smiles, quotes, sofr=prepare_sofr(SOFR_FILE, dates), payment_date=future.date.max(), market_quotes=market_quotes)
-    save_backtest_report(result, Path("output/leg_hedging"))
-    print("Sessions:", len(result), "Mean squared P&L:", result.hedged_pnl.pow(2).mean())
-    print("Cumulative P&L:", result.hedged_pnl.sum(), "Max accounting error:", result.accounting_error.abs().max())
+    # Un solo percorso di caricamento, pricing e reporting, condiviso con la CLI.
+    from main import main
+    main(output_dir=Path("output/leg_hedging"), hedging="put_call")

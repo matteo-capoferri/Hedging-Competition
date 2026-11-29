@@ -36,6 +36,10 @@ class LegHedgingTests(unittest.TestCase):
             time_to_expiry_days=90, underlying_settlement=60., settlement_price=4., option_bid=3.9, option_ask=4.1)
             for day in dates for kind, strike in (("Put", 40.), ("Call", 80.))
             if not (day == dates[1] and kind == "Put")])
+        neighbour = quotes.iloc[-1].copy()
+        neighbour['option_ticker'] = 'neighbour'
+        neighbour['strike'] = 90.
+        quotes = pd.concat([quotes, pd.DataFrame([neighbour.to_dict()])], ignore_index=True)
         first = dict(put=dict(value=2., deltas=np.array([-.3, 0.]), vegas=np.array([2., 0.]), strike=40.),
                      call=dict(value=-2., deltas=np.array([.1, -.1]), vegas=np.array([-1., 0.]), strike=80.))
         second = {name: leg.copy() for name, leg in first.items()}
@@ -50,6 +54,16 @@ class LegHedgingTests(unittest.TestCase):
             sensitivities.side_effect = [first, second]
             closed = run_backtest_leg_hedging(dates, dict(contracts=("A", "B"), DF=1.),
                                               spot, {}, quotes, market_quotes=raw)
+            # Today's missing ask must NEVER be completed from yesterday's row.
+            raw.loc[(raw.date == dates[1]) & (raw.option_ticker == 'Put'), 'option_ask'] = np.nan
+            sensitivities.side_effect = [first, second]
+            blocked = run_backtest_leg_hedging(dates, dict(contracts=('A', 'B'), DF=1.),
+                                              spot, {}, quotes, market_quotes=raw)
+        self.assertEqual(blocked.held_put_quantity.tolist(), [-200, -200])
+        self.assertEqual(blocked.put_status.iloc[1], 'missing_closing_quote')
+        self.assertAlmostEqual(blocked.option_execution_pnl.iloc[1], 0.)
+        self.assertEqual(result.model_option_marks.tolist(), [0, 1])
+        self.assertEqual(closed.model_option_marks.tolist(), [0, 0])
         self.assertEqual(result.held_put_quantity.tolist(), [-200, -200])
         self.assertEqual(result.held_call_quantity.tolist(), [100, 100])
         self.assertEqual(result.position_april.tolist(), [50, 50])

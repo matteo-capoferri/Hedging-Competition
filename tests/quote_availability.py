@@ -1,3 +1,4 @@
+"""Diagnostica manuale dei dati: python -m tests.quote_availability."""
 from pathlib import Path
 import json
 import sys
@@ -9,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
 
 root = Path(__file__).resolve().parents[1]
-raw = pd.read_parquet(root / 'unpivoted_bid_offer_train_clean.parquet')
+data_dir = root if (root / 'unpivoted_bid_offer_train_clean.parquet').is_file() else root.parent
+raw = pd.read_parquet(data_dir / 'unpivoted_bid_offer_train_clean.parquet')
 raw['date'] = pd.to_datetime(raw['date'])
 raw['expiration'] = pd.to_datetime(raw['expiration'])
 liquid = filter_option_quotes(raw)

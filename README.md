@@ -58,3 +58,46 @@ sono raccolte solo nei test contabili, senza appesantire il ciclo del backtest.
 
 Per verificare pricing, sensibilita', filtri e contabilità su dati sintetici, usare
 `python -m unittest discover -s tests -v` con l'interprete dell'ambiente.
+
+## Prezzi mancanti e confronto delle strategie
+
+`--hedging put_call` (default) copre separatamente put e call su aprile e il
+vega netto su maggio. `--hedging net_vega` usa la strategia precedente.
+Entrambe leggono settlement e prezzi di chiusura dall'archivio non filtrato;
+i criteri di selezione delle nuove opzioni restano invariati.
+
+Un bid/ask mancante non viene riempito con una quotazione storica. Gli ordini
+richiedono il lato corrente necessario; i prezzi teorici non sono prezzi di
+esecuzione. I metadati contrattuali possono provenire da osservazioni precedenti.
+
+Se il settlement corrente manca, `backtest/option_marks.py` valuta l'opzione
+con Black-76 non scontata, future corrente e IV dello stesso giorno, sottostante
+e scadenza. Esclude il ticker target, richiede almeno due strike distinti e
+interpola linearmente la IV; fuori dal supporto usa la IV dell'estremo e segnala
+l'estrapolazione. Non riporta vecchi settlement o vecchi smile. Se mancano input
+utilizzabili, oppure una posizione raggiunge la scadenza, interrompe il run.
+
+Il mark teorico sostituisce anche il settlement nella simulazione della cassa
+futures-style e quindi degli interessi: è un'approssimazione, non un flusso
+monetario osservato. Nei CSV sono salvati fonte del mark, data della quotazione,
+data della IV ed estrapolazione. I conteggi giornalieri includono anche le
+posizioni chiuse durante la seduta. Il riepilogo identifica la strategia e i
+giorni dipendenti da stime teoriche: una riconciliazione corretta non certifica
+l'accuratezza del modello nelle lacune di mercato.
+
+Per verificare il fallback sui ticker detenuti, senza usare la loro quotazione
+nel relativo smile:
+
+```powershell
+python -m tests.validate_option_marks --backtest output/validated_put_call/daily_backtest.csv --data-dir ..
+```
+
+Il controllo salva `mark_validation.csv` e `mark_validation_summary.json`, con
+errori di prezzo e delle variazioni fra sedute consecutive, separando le stime
+interpolate da quelle estrapolate. Le osservazioni non stimabili sono riportate,
+non eliminate silenziosamente. Il campione di validazione riguarda date con
+prezzi osservati: non prova l'attendibilità delle stime nei lunghi periodi senza
+dati e non costituisce un test out-of-sample della strategia.
+
+Le verifiche manuali sono in `tests`: `python -m tests.quote_availability`
+analizza la copertura delle quotazioni. Nessun modulo applicativo importa i test.

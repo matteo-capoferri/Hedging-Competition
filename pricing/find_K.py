@@ -1,6 +1,5 @@
 from scipy.optimize import brentq
 import numpy as np
-from pricing.price_collar import price_collar
 
 
 def find_K(simulate_average, Kc):

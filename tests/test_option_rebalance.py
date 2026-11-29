@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from backtest.run_backtest import run_backtest
+from models.black76 import black_76
 from models.estimate_delta_beta import estimate_delta_beta
 
 
@@ -19,6 +20,17 @@ class OptionRebalanceTests(unittest.TestCase):
             for i, day in enumerate(dates) for ticker in ("old", "new")
             if not (missing_close and day == dates[2] and ticker == "old")
         ])
+        # Contemporary neighbours support the model mark when 'old' disappears.
+        if missing_close:
+            neighbours = []
+            for strike in (55., 62.):
+                row = quotes.iloc[0].copy()
+                row['date'] = dates[-1]
+                row['option_ticker'] = f'neighbour_{strike}'
+                row['strike'] = strike
+                row['settlement_price'] = black_76(60., strike, 88/365, .3, 'Call')
+                neighbours.append(row)
+            quotes = pd.concat([quotes, pd.DataFrame(neighbours)], ignore_index=True)
         if proxy:
             quotes.loc[quotes.option_ticker == "new", "actual_underlying_ticker"] = "B" if proxy is True else proxy
         selections = []
@@ -74,9 +86,13 @@ class OptionRebalanceTests(unittest.TestCase):
         self.assertAlmostEqual(result.interest_pnl.iloc[1], -200)
         self.assertAlmostEqual(result.interest_pnl.iloc[2], 1698)
 
-    def test_stale_mark_does_not_repeat_previous_gain(self):
+    def test_missing_mark_is_repriced_and_flagged(self):
         result = self.run_case(missing_close=True, price_step=1)
-        self.assertEqual(result.options_pnl.tolist(), [0, 200000, 0])
+        self.assertEqual(result.options_pnl.iloc[1], 200000)
+        expected = 300 * 1000 * (black_76(60., 60., 88/365, .3, 'Call') - 5.)
+        self.assertAlmostEqual(result.options_pnl.iloc[2], expected, places=5)
+        self.assertEqual(result.model_option_marks.tolist(), [0, 0, 1])
+        self.assertEqual(result.held_april_mark_source.iloc[-1], 'model')
 
     def test_proxy_opens_and_its_delta_is_hedged_on_its_own_future(self):
         result = self.run_case(proxy=True, iv_beta=2.)

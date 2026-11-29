@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from backtest.option_marks import mark_option
 from models.estimate_rho import estimate_rho
 from models.estimate_iv_beta import estimate_iv_beta
 from models.estimate_delta_beta import estimate_delta_beta
@@ -54,7 +55,7 @@ def evaluate_collar(today, method, today_args, spot, smiles):
     return collar_value, (delta_april, delta_may), (vega_april, vega_may)
 
 
-def prepare_options(today, contracts, spot, quotes, chosen_options, prev_option_tickers, delta_weights):
+def prepare_options(today, contracts, spot, quotes, chosen_options, prev_option_tickers, delta_weights, market_quotes=None):
     """
     INPUT:
         today, contracts = valuation date and the two collar futures.
@@ -71,6 +72,9 @@ def prepare_options(today, contracts, spot, quotes, chosen_options, prev_option_
     option_quotes = {}   # Full quote rows by ticker, including old holdings for MTM.
     option_greeks = {}   # Today's delta/vega by ticker, reused for actual holdings.
     if quotes is not None:
+        daily = quotes.loc[quotes.date == today]
+        raw = quotes if market_quotes is None else market_quotes
+        daily_market = raw.loc[raw.date == today]
         for contract, leg in zip(contracts, ("april", "may")):
             excluded = []
             iv_beta, beta_r2 = None, None
@@ -93,29 +97,28 @@ def prepare_options(today, contracts, spot, quotes, chosen_options, prev_option_
                 option_results[f"selected_{leg}_{field}"] = None
             if chosen_option is None:
                 continue
-            chosen_delta, chosen_vega = evaluate_option(today, chosen_option, spot, quotes)
+            mark, greek_quote = mark_option(today, chosen_option, daily, daily_market, spot)
+            chosen_delta, chosen_vega = evaluate_option(today, greek_quote, spot, quotes)
             option_results.update({f"selected_{leg}_ticker": chosen_option["option_ticker"],
                                    f"selected_{leg}_delta": chosen_delta,
                                    f"selected_{leg}_vega": chosen_vega,
                                    f"selected_{leg}_quote_date": chosen_option["date"]})
-            option_quotes[chosen_option["option_ticker"]] = chosen_option
+            option_quotes[chosen_option["option_ticker"]] = mark
             option_greeks[chosen_option["option_ticker"]] = (chosen_delta, chosen_vega)
 
         # Cover yesterday's holdings not already valued among today's selections.
         # Their quotes are needed for MTM/closing, and their Greeks if closing fails.
-        # Use today's quote when present; otherwise carry the last quote and do not trade.
+        # Current settlements need not pass IV filters; no frozen historical marks.
         for contract in contracts:
             held_ticker = prev_option_tickers[contract]
             if held_ticker is None or held_ticker in option_quotes:
                 continue
             history = quotes.loc[(quotes["option_ticker"] == held_ticker)
                                  & (quotes["date"] <= today)].sort_values("date")
-            held_quote = history.iloc[-1]
-            if held_quote["date"] < today:
-                warnings.warn(f"{held_ticker} on {today:%Y-%m-%d}: using quote from {held_quote['date']:%Y-%m-%d}; no trade",
-                              RuntimeWarning)
-            option_quotes[held_ticker] = held_quote
-            option_greeks[held_ticker] = evaluate_option(today, held_quote, spot, quotes)
+            metadata = history.iloc[-1]
+            mark, greek_quote = mark_option(today, metadata, daily, daily_market, spot)
+            option_quotes[held_ticker] = mark
+            option_greeks[held_ticker] = evaluate_option(today, greek_quote, spot, quotes)
 
     return chosen_options, option_quotes, option_greeks, option_results
 
@@ -199,11 +202,14 @@ def evaluate_option(today, option, spot, quotes):
 
     Infer IV from the quote's original date, then calculate today's Greeks.
     """
-    option_iv = implied_volatility(
-        option["underlying_settlement"], option["strike"],
-        option["time_to_expiry_days"] / 365,
-        option["settlement_price"], option["option_type"],
-    )
+    # Model marks carry their IV explicitly: avoid inverting a tiny rounded price.
+    option_iv = option.get("mark_iv")
+    if option_iv is None:
+        option_iv = implied_volatility(
+            option["underlying_settlement"], option["strike"],
+            option["time_to_expiry_days"] / 365,
+            option["settlement_price"], option["option_type"],
+        )
     option_underlying = option["actual_underlying_ticker"]
     # Same Greeks in both cases; only the source of the futures price differs.
     # Use spot when available, otherwise the latest underlying price in quotes.
