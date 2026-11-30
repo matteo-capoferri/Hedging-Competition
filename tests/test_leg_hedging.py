@@ -59,6 +59,15 @@ class LegHedgingTests(unittest.TestCase):
             sensitivities.side_effect = [first, second]
             blocked = run_backtest_leg_hedging(dates, dict(contracts=('A', 'B'), DF=1.),
                                               spot, {}, quotes, market_quotes=raw)
+            sensitivities.side_effect = [first, second]
+            banded = run_backtest_leg_hedging(dates,
+                dict(contracts=('A', 'B'), DF=1., option_rebalance_tolerance=.1), spot, {}, quotes)
+        # La delta futures segue le quantità effettive, anche se la put non si può chiudere.
+        self.assertEqual(banded.held_put_quantity.tolist(), [-180, -180])
+        self.assertEqual(banded.held_call_quantity.tolist(), [90, 90])
+        self.assertEqual(banded.position_april.tolist(), [65, 65])
+        self.assertEqual(banded.position_may.tolist(), [100, 100])
+        self.assertLess(banded.accounting_error.abs().max(), 1e-6)
         self.assertEqual(blocked.held_put_quantity.tolist(), [-200, -200])
         self.assertEqual(blocked.put_status.iloc[1], 'missing_closing_quote')
         self.assertAlmostEqual(blocked.option_execution_pnl.iloc[1], 0.)

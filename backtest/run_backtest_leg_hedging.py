@@ -134,7 +134,8 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
                 continue
             quantity[name], cost = rebalance_option(quantity[name], target_vegas[name], greeks[ticker][1],
                 option.option_bid, option.option_ask, option.settlement_price,
-                beta=may_beta if name == "may" else 1., barrels=barrels, lot_size=lot_size)
+                beta=may_beta if name == "may" else 1., barrels=barrels, lot_size=lot_size,
+                tolerance=arguments.get("option_rebalance_tolerance", 0.0))
             option_cost += cost
             held[name] = ticker if quantity[name] else None
 

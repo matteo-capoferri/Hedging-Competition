@@ -81,7 +81,7 @@ def rebalance_options(today, contracts, today_quotes, chosen_options, held_optio
 
 
 def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
-                     *, beta, barrels=1_000_000, lot_size=1_000):
+                     *, beta, barrels=1_000_000, lot_size=1_000, tolerance=0.0):
     """
     INPUT:
         position = contracts currently held in this specific option.
@@ -91,6 +91,7 @@ def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
         beta = 1 for the same underlying; historical IV beta for a substitute.
         barrels = collar notional in barrels.
         lot_size = barrels per option contract.
+        tolerance = relative quantity band; zero preserves exact rebalancing.
     OUTPUT:
         position = actual number of contracts after trading.
         execution_pnl = execution P&L relative to settlement, in USD.
@@ -98,6 +99,8 @@ def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
     Rebalance one futures-style option: no upfront premium is paid.
     Previous holdings earn their daily settlement P&L separately, before trading.
     """
+    if not 0 <= tolerance < 1:
+        raise ValueError("Tolerance must be in [0, 1)")
     if not isfinite(collar_vega) or not isfinite(beta):
         raise ValueError("Collar vega and IV beta must be finite")
     exposure = barrels * collar_vega * beta
@@ -106,6 +109,11 @@ def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
         if not isfinite(option_vega) or option_vega <= 0:
             raise ValueError("A positive option vega is required to hedge the exposure")
         target = round(-exposure / (lot_size * option_vega))
+
+    # Mantieni la posizione dentro la banda; fuori, raggiungi il bordo vicino.
+    # Un target nullo ha banda nulla: la chiusura rimane completa.
+    band = int(tolerance * abs(target))
+    target = min(max(position, target - band), target + band)
 
     # Futures-style options use the same execution accounting as futures.
     return rebalance_future(position, target, bid, ask, settlement, lot_size)

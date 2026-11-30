@@ -4,8 +4,46 @@ from unittest.mock import patch
 import pandas as pd
 
 from backtest.run_backtest import run_backtest
+from backtest.hedge import rebalance_option
 from models.black76 import black_76
 from models.estimate_delta_beta import estimate_delta_beta
+
+
+class OptionBandTests(unittest.TestCase):
+    def trade(self, position, target, **kwargs):
+        return rebalance_option(position, -target / 100., 10., 3.9, 4.1, 4., beta=1., **kwargs)
+
+    def test_zero_tolerance_preserves_exact_target_and_cost(self):
+        for target in (-100, 0, 100):
+            with self.subTest(target=target):
+                default = self.trade(20, target)
+                self.assertEqual(default, self.trade(20, target, tolerance=0.))
+                self.assertEqual(default[0], target)
+                self.assertAlmostEqual(default[1], -abs(target-20)*100.)
+
+    def test_inside_band_and_edges_do_not_trade(self):
+        for sign in (-1, 1):
+            for position in (95, 100, 103, 105):
+                with self.subTest(sign=sign, position=position):
+                    self.assertEqual(self.trade(sign*position, sign*100, tolerance=.05), (sign*position, 0.))
+
+    def test_outside_band_trades_to_nearest_edge(self):
+        for sign in (-1, 1):
+            for position, expected in ((0, 95), (80, 95), (120, 105)):
+                with self.subTest(sign=sign, position=position):
+                    quantity, cost = self.trade(sign*position, sign*100, tolerance=.05)
+                    self.assertEqual(quantity, sign*expected)
+                    self.assertAlmostEqual(cost, -abs(expected-position)*100.)
+
+    def test_zero_target_closes_and_subcontract_band_rounds_down(self):
+        for position in (-100, 100):
+            self.assertEqual(self.trade(position, 0, tolerance=.05)[0], 0)
+        self.assertEqual(self.trade(0, 10, tolerance=.05)[0], 10)
+
+    def test_invalid_tolerance_is_rejected(self):
+        for tolerance in (-.01, 1., float('nan'), float('inf')):
+            with self.subTest(tolerance=tolerance), self.assertRaises(ValueError):
+                self.trade(0, 100, tolerance=tolerance)
 
 
 class OptionRebalanceTests(unittest.TestCase):
