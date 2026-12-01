@@ -32,7 +32,7 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
     if not 0 < eps < 1:
         raise ValueError("eps must be between zero and one")
 
-    observed, future, time_steps = build_calendar(today, contracts)
+    observed, future, time_steps = build_calendar(today, contracts, pricing_arguments.get("schedule"))
     observed_prices = read_fixings(observed, spot)
     if future.empty:
         value = price_collar(

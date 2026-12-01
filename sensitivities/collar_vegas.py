@@ -31,7 +31,7 @@ def collar_vegas(today, method, pricing_arguments, spot, smiles, bump=0.0001):
 
     today = pd.Timestamp(today)
     contracts = pricing_arguments["contracts"]
-    observed, future, time_steps = build_calendar(today, contracts)
+    observed, future, time_steps = build_calendar(today, contracts, pricing_arguments.get("schedule"))
     if future.empty:
         return 0.0, 0.0
 

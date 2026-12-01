@@ -195,5 +195,5 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
 
 if __name__ == "__main__":
     # Un solo percorso di caricamento, pricing e reporting, condiviso con la CLI.
-    from main import main
-    main(output_dir=Path("output/leg_hedging"), hedging="put_call")
+    from main import cli
+    cli(default_output=Path("output/leg_hedging"))

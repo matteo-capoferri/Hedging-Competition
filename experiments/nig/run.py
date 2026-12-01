@@ -7,34 +7,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from main import DATA_DIR, SOFR_FILE, EMISSION_DATE, CONTRACTS, CALL_STRIKE
+from config import add_data_args, selected_config
+from main import load_market
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
-from models.estimate_rho import estimate_rho
-from models.extract_smile import extract_smile
-from preprocessing.build_calendar import build_calendar
-from preprocessing.market_data import prepare_market_data
-from preprocessing.sofr import prepare_sofr
-from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
 from .engine import NIGHedge, run_with_nig
 from .model import Settings
-
-
-def load_market(data_dir):
-    quotes, spot = prepare_market_data(data_dir, EMISSION_DATE, CONTRACTS, all_options=True)
-    smiles = extract_smile(quotes.loc[quotes.actual_underlying_ticker.isin(CONTRACTS)])
-    _, future, steps = build_calendar(EMISSION_DATE, CONTRACTS)
-    strike = calculate_collar_strike_mm(
-        *(spot.at[(EMISSION_DATE, c), 'settlement'] for c in CONTRACTS),
-        smiles, EMISSION_DATE, CONTRACTS, future, steps, CALL_STRIKE,
-        correlation=estimate_rho(EMISSION_DATE, spot, CONTRACTS))
-    dates = spot.index.get_level_values('date').unique().sort_values()
-    dates = dates[(dates >= EMISSION_DATE) & (dates <= future.date.max())]
-    raw = pd.read_parquet(data_dir/'unpivoted_bid_offer_train_clean.parquet',
-                         columns=['date', 'option_ticker', 'settlement_price', 'option_bid', 'option_ask'])
-    raw['date'] = pd.to_datetime(raw.date)
-    args = (dates, dict(Kp=strike, Kc=CALL_STRIKE, contracts=CONTRACTS), spot, smiles, quotes)
-    kwargs = dict(sofr=prepare_sofr(SOFR_FILE, dates), payment_date=future.date.max(), market_quotes=raw)
-    return args, kwargs
 
 
 def metrics(frame):
@@ -45,10 +22,10 @@ def metrics(frame):
                 max_accounting_error=float(frame.accounting_error.abs().max()))
 
 
-def main(data_dir, settings):
+def main(config, settings):
     output = Path(__file__).resolve().parent/'output'/f'paths_{settings.paths}_seed_{settings.seed}'
     output.mkdir(parents=True, exist_ok=True)
-    args, kwargs = load_market(data_dir)
+    args, kwargs = load_market(config)
     print('Dati caricati; backtest GBM di riferimento', flush=True)
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'gbm.csv')
@@ -73,8 +50,8 @@ def main(data_dir, settings):
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=Path, default=DATA_DIR)
+    add_data_args(parser)
     parser.add_argument('--paths', type=int, default=Settings.paths)
     parser.add_argument('--seed', type=int, default=Settings.seed)
     cli = parser.parse_args()
-    main(cli.data_dir, Settings(paths=cli.paths, seed=cli.seed))
+    main(selected_config(cli), Settings(paths=cli.paths, seed=cli.seed))

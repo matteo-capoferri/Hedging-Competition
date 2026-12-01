@@ -79,7 +79,7 @@ def market_scenarios(day, settings):
 
 def collar_changes(day, horizon, forwards, scenario_forwards, vol_multipliers):
     today, contracts = day['today'], day['contracts']
-    observed, remaining, _ = build_calendar(today, contracts)
+    observed, remaining, _ = build_calendar(today, contracts, day['settings'].get('schedule'))
     known = read_fixings(observed, day['spot'])
     realized = remaining.loc[remaining.date <= horizon]
     future = remaining.loc[remaining.date > horizon]
@@ -169,7 +169,7 @@ class ScenarioHedge:
     def __call__(self, day):
         record = dict(date=day['today'], reason='no_open_risk')
         targets = day['target_vegas'].copy()
-        if build_calendar(day['today'], day['contracts'])[1].empty:
+        if build_calendar(day['today'], day['contracts'], day['settings'].get('schedule'))[1].empty:
             self.records.append(record)
             return targets
         try:

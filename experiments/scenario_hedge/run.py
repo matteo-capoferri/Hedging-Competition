@@ -8,14 +8,16 @@ import numpy as np
 import pandas as pd
 
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
-from experiments.nig.run import DATA_DIR, load_market, metrics
+from config import add_data_args, selected_config
+from main import load_market
+from experiments.nig.run import metrics
 from .experiment import ScenarioHedge, Settings, run_experiment
 
 
-def main(data_dir, penalties):
+def main(config, penalties):
     output = Path(__file__).resolve().parent/'output'
     output.mkdir(parents=True, exist_ok=True)
-    args, kwargs = load_market(data_dir)  # Solo preparazione condivisa; nessun modello NIG eseguito.
+    args, kwargs = load_market(config)  # Solo preparazione condivisa; nessun modello NIG eseguito.
     print('GBM di riferimento', flush=True)
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'gbm.csv')
@@ -47,7 +49,7 @@ def main(data_dir, penalties):
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=Path, default=DATA_DIR)
+    add_data_args(parser)
     parser.add_argument('--penalties', type=float, nargs='+', default=[.5, 1., 2.])
     cli = parser.parse_args()
-    main(cli.data_dir, cli.penalties)
+    main(selected_config(cli), cli.penalties)

@@ -13,6 +13,16 @@ py -m venv .venv
 I dati originali restano locali. Se il Parquet e il file Excel sono nella
 cartella superiore, avviare `main.py --data-dir ..` con lo stesso interprete.
 
+Per il training usare `python main.py --config train --no-show`. Per il test:
+
+```powershell
+python main.py --config test --parquet $parquetTest --sofr $csvSofr --output-dir output/test --no-show
+```
+
+Le variabili PowerShell indicano i percorsi effettivi dei file ricevuti.
+Il workbook fornito contiene già entrambi i fogli front-month. Per sostituirlo
+usare `--excel`. Gli esperimenti accettano le stesse opzioni dati.
+
 ## Preprocessing
 
 Il backtest include i fixing SOFR dal 3 gennaio 2020 al 26 febbraio 2021 in
@@ -29,16 +39,20 @@ Le due funzioni sono in `preprocessing/options.py`.
 - `filter_smile_quotes` verifica tipo di opzione, strike, prezzo del future e
   limiti del settlement usato per il calcolo della volatilità implicita.
 
-`prepare_market_data` restituisce due DataFrame. `quotes` contiene le opzioni
+`load_market_data` restituisce tre DataFrame. `quotes` contiene le opzioni
 su tutte le date disponibili che passano entrambi i filtri. `spot` contiene lo
-storico disponibile dei futures COJ21 (Excel) e COK21 (Parquet), con le colonne
-`date`, `future_ticker`, `settlement`, `bid` e `ask`. Le osservazioni identiche
+storico dei due futures selezionati (primo da Excel, secondo da Parquet), con le colonne
+`date`, `future_ticker`, `settlement`, `bid` e `ask`. Il terzo DataFrame conserva le quote grezze per esecuzione e mark. Le osservazioni futures identiche
 vengono accorpate. Bid o ask discordanti per la stessa data diventano mancanti;
 un'operazione che richiede quel prezzo viene saltata, mantenendo la posizione precedente.
 
 `main.py` chiama in sequenza la preparazione dei dati, il calendario,
-gli smile, la simulazione e il calcolo del collar. Il calendario usa
-i giorni feriali; la correlazione e' ristimata con i dati disponibili a ogni seduta.
+gli smile, la simulazione e il calcolo del collar. Il calendario applica Annex B alle sedute Brent verificate
+nei fogli COJ21 e COZ22. Il primo fixing sul secondo future è il 25/02/2021
+nel training e il 28/10/2022 nel test. Gli ultimi fixing sono il 26/02/2021 e
+il 31/10/2022. Fonti ICE: [specifiche del Brent](https://www.ice.com/products/219/Brent-Crude-Oil-Futures)
+e [avviso di ottobre 2022, p. 6](https://www.ice.com/publicdocs/futures/TempTradingHours2022.pdf).
+La correlazione è ristimata con i dati disponibili a ogni seduta.
 
 Il backtest usa il moment matching e il suo strike zero-cost; lo strike Monte Carlo
 rimane un confronto separato. Il valore iniziale MM deve essere inferiore a un

@@ -10,15 +10,17 @@ import pandas as pd
 
 from backtest.backtesting import prepare_day
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
-from experiments.nig.run import DATA_DIR, load_market, metrics
+from config import add_data_args, selected_config
+from main import load_market
+from experiments.nig.run import metrics
 from sensitivities.collar_leg_sensitivities import collar_leg_sensitivities
 
 
-def main(paths, seeds, benchmark_only):
+def main(config, paths, seeds, benchmark_only):
     output = Path(__file__).resolve().parents[1]/'output'/'monte_carlo'
     output.mkdir(parents=True, exist_ok=True)
     start = perf_counter()
-    args, kwargs = load_market(DATA_DIR)
+    args, kwargs = load_market(config)
     dates, arguments, spot, smiles, quotes = args
     print(f'Caricamento: {perf_counter()-start:.1f} s', flush=True)
     if benchmark_only:
@@ -84,5 +86,6 @@ if __name__ == '__main__':
     parser.add_argument('--paths', type=int, default=25000)
     parser.add_argument('--seeds', type=int, nargs='+', default=[42, 7])
     parser.add_argument('--benchmark-only', action='store_true')
+    add_data_args(parser)
     cli = parser.parse_args()
-    main(cli.paths, cli.seeds, cli.benchmark_only)
+    main(selected_config(cli), cli.paths, cli.seeds, cli.benchmark_only)

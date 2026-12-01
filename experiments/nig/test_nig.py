@@ -1,4 +1,7 @@
 """Test indipendenti dal dataset: python -m unittest experiments.nig.test_nig -v."""
+from dataclasses import replace
+from config import TRAIN
+from preprocessing.build_calendar import fixing_schedule
 import unittest
 from unittest.mock import patch
 
@@ -35,7 +38,8 @@ class NIGTests(unittest.TestCase):
         self.x = encode()
         self.settings = Settings(paths=65536)
         self.today = pd.Timestamp('2021-01-15')
-        self.args = dict(contracts=('A', 'B'), Kp=55., Kc=65., correlation=.8, DF=.99)
+        self.args = dict(schedule=fixing_schedule(replace(TRAIN, contracts=('A','B'))),
+                         contracts=('A', 'B'), Kp=55., Kc=65., correlation=.8, DF=.99)
         self.spot = pd.DataFrame({'settlement': [60., 62.]},
             index=pd.MultiIndex.from_product([[self.today], ['A', 'B']]))
 

@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 
 from backtest.option_marks import model_option_quote
-from preprocessing.market_data import prepare_market_data
+from config import add_data_args, selected_config
+from preprocessing.market_data import load_market_data
 
 
 def validate_option_marks(quotes, raw, spot, tickers, dates):
@@ -65,15 +66,12 @@ def validation_summary(result):
 if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--backtest', type=Path, required=True)
-    parser.add_argument('--data-dir', type=Path, default=Path('..'))
+    add_data_args(parser)
     args = parser.parse_args()
     backtest = pd.read_csv(args.backtest, parse_dates=['date'])
     ticker_columns = [c for c in backtest if c.startswith('held_') and c.endswith('_ticker')]
     tickers = set(backtest[ticker_columns].stack().dropna())
-    quotes, spot = prepare_market_data(args.data_dir, backtest.date.min(), ('COJ21', 'COK21'), all_options=True)
-    raw = pd.read_parquet(args.data_dir / 'unpivoted_bid_offer_train_clean.parquet')
-    raw['date'] = pd.to_datetime(raw.date)
-    raw['expiration'] = pd.to_datetime(raw.expiration)
+    quotes, spot, raw = load_market_data(selected_config(args))
     result = validate_option_marks(quotes, raw, spot, tickers, backtest.date)
     result.to_csv(args.backtest.parent / 'mark_validation.csv', index=False)
     summary = validation_summary(result)

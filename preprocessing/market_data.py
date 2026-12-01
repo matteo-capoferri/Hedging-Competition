@@ -1,37 +1,55 @@
+from dataclasses import replace
+
 import pandas as pd
+
+from config import TRAIN
 
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
 
 
 def prepare_market_data(data_dir, emission_date, contracts, all_options=False):
-    """Return filtered option quotes and futures history indexed by date and ticker."""
+    """Original training interface used by notebooks."""
+    config = replace(TRAIN.with_data_dir(data_dir), emission_date=emission_date, contracts=contracts)
+    quotes, spot, _ = load_market_data(config)
+    if not all_options:
+        quotes = quotes.loc[quotes.actual_underlying_ticker.isin(contracts)]
+    return quotes, spot
+
+
+def load_market_data(config):
+    """Return filtered quotes, futures indexed by date/ticker and raw option marks."""
     quotes = pd.read_parquet(
-        data_dir / "unpivoted_bid_offer_train_clean.parquet",
+        config.parquet,
         columns=["date", "option_ticker", "expiration", "actual_underlying_ticker", "strike", "option_type",
                  "settlement_price", "underlying_settlement", "time_to_expiry_days",
                  "option_bid", "option_ask", "underlying_bid", "underlying_ask"],
     )
     quotes["date"] = pd.to_datetime(quotes["date"])
     quotes["expiration"] = pd.to_datetime(quotes["expiration"])
-    if not all_options:
-        quotes = quotes.loc[quotes["actual_underlying_ticker"].isin(contracts)]
-    spot = load_futures(data_dir, quotes, contracts)
+    keys = quotes[["date", "option_ticker"]]
+    if keys.isna().any().any() or keys.duplicated().any():
+        raise ValueError(f"{config.parquet}: missing or duplicate date/option_ticker")
+
+    spot = load_futures(config.excel, quotes, config.contracts)
     spot = settlement_for(spot)
     spot = spot.set_index(["date", "future_ticker"])
 
-    return filter_smile_quotes(filter_option_quotes(quotes)), spot
+    return filter_smile_quotes(filter_option_quotes(quotes)), spot, quotes
 
 
-def load_futures(data_dir, quotes, contracts):
+def load_futures(excel, quotes, contracts):
     """Unisce le osservazioni dei futures da Excel e Parquet."""
     april, may = contracts
     columns = ["date", "future_ticker", "settlement", "bid", "ask"]
 
     april_spot = pd.read_excel(
-        data_dir / "COJ21_COZ22_historical_series.xlsx",
+        excel,
         sheet_name=april, usecols=["date", "settlement", "bid", "ask"],
         parse_dates=["date"],
     ).assign(future_ticker=april)
+
+    if april_spot.date.isna().any() or april_spot.date.duplicated().any():
+        raise ValueError(f"{excel}: missing or duplicate date in {april}")
 
     may_spot = quotes.loc[quotes["actual_underlying_ticker"] == may].rename(
         columns={

@@ -2,97 +2,90 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
+from config import TRAIN, add_data_args, selected_config
 from models.estimate_rho import estimate_rho
 from models.extract_smile import extract_smile
 from plot_smiles import plot_smiles
-from preprocessing.build_calendar import build_calendar
-from preprocessing.market_data import prepare_market_data
+from preprocessing.build_calendar import build_calendar, fixing_schedule, ice_sessions
+from preprocessing.market_data import load_market_data
 from preprocessing.sofr import prepare_sofr
 from pricing.calculate_collar_strike import calculate_collar_strike
 from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
 from reporting.backtest_report import save_backtest_report
 
-DATA_DIR = Path(__file__).resolve().parent
-SOFR_FILE = DATA_DIR / "data" / "SOFR.csv"
-if not (DATA_DIR / "unpivoted_bid_offer_train_clean.parquet").is_file():
-    if (DATA_DIR.parent / "unpivoted_bid_offer_train_clean.parquet").is_file():
-        DATA_DIR = DATA_DIR.parent
-EMISSION_DATE = pd.Timestamp("2020-01-06")
-CONTRACTS = ("COJ21", "COK21")
-CALL_STRIKE = 78
+
+def load_market(config, *, compare_mc=False):
+    paths = {"--parquet": config.parquet, "--excel": config.excel, "--sofr": config.sofr}
+    missing = [flag for flag, path in paths.items() if path is None or not path.is_file()]
+    if missing:
+        raise ValueError(f"Provide an existing file for {', '.join(missing)}")
+
+    issue, contracts = config.emission_date, config.contracts
+    schedule = fixing_schedule(config)
+    _, future, steps = build_calendar(issue, contracts, schedule)
+    last = schedule.date.iloc[-1]
+    quotes, spot, raw = load_market_data(config)
+    dates = ice_sessions(issue, last)
+    required = pd.MultiIndex.from_product([dates, contracts])
+    prices = spot.settlement.reindex(required)
+    invalid = prices.index[~np.isfinite(prices) | (prices <= 0)]
+    if len(invalid):
+        raise ValueError(f"Missing or invalid futures settlement: {invalid[0]}")
+    sofr = prepare_sofr(config.sofr, dates)
+
+    quotes = quotes.loc[quotes.date <= last]
+    raw = raw.loc[raw.date <= last]
+    smiles = extract_smile(quotes.loc[quotes.actual_underlying_ticker.isin(contracts)])
+    for ticker in contracts:
+        if issue not in smiles.get(ticker, {}):
+            raise ValueError(f"Missing initial smile for {ticker} on {issue.date()}")
+    inputs = (*(spot.at[(issue, c), "settlement"] for c in contracts),
+              smiles, issue, contracts, future, steps, config.call_strike)
+    rho = estimate_rho(issue, spot, contracts)
+    strike = calculate_collar_strike_mm(*inputs, correlation=rho)
+    if compare_mc:
+        mc = calculate_collar_strike(*inputs, correlation=rho, n_paths=100_000, seed=42)
+        print(f"Kput MC: {mc:.12f} | Kput MM: {strike:.12f}")
+
+    settings = dict(Kp=strike, Kc=config.call_strike, contracts=contracts, schedule=schedule)
+    return (dates, settings, spot, smiles, quotes), dict(
+        sofr=sofr, payment_date=last, market_quotes=raw,
+        barrels=config.notional, lot_size=config.lot_size)
 
 
-def main(data_dir=DATA_DIR, output_dir=Path("output/backtest")):
-    # 1. Prepare market data and calendar
-    quotes, spot = prepare_market_data(data_dir, EMISSION_DATE, CONTRACTS, all_options=True)
-    rho = estimate_rho(EMISSION_DATE, spot, CONTRACTS)
-    _, future, time_steps = build_calendar(EMISSION_DATE, CONTRACTS)
-
-    # 2. Extract daily smiles
-    smiles = extract_smile(quotes.loc[quotes["actual_underlying_ticker"].isin(CONTRACTS)])
-
-    # 3. Calculate the collar put strike
-    collar_strike = calculate_collar_strike(
-        spot.at[(EMISSION_DATE, CONTRACTS[0]), "settlement"],
-        spot.at[(EMISSION_DATE, CONTRACTS[1]), "settlement"],
-        smiles, EMISSION_DATE, CONTRACTS, future, time_steps, CALL_STRIKE,
-        n_paths=100_000, correlation=rho, seed=42,
-    )
-    collar_strike_mm = calculate_collar_strike_mm(
-        spot.at[(EMISSION_DATE, CONTRACTS[0]), "settlement"],
-        spot.at[(EMISSION_DATE, CONTRACTS[1]), "settlement"],
-        smiles, EMISSION_DATE, CONTRACTS, future, time_steps, CALL_STRIKE,
-        correlation=rho,
-    )
-
-    # 4. Display results
-    print("Number of time steps:", len(time_steps))
-    print("Futures correlation at issue:", rho)
-    print("Collar put strike (Monte Carlo):", collar_strike)
-    print("Collar put strike (moment matching):", collar_strike_mm)
-    daily_smiles = {}
-    for contract in CONTRACTS:
-        daily_smiles[contract] = smiles[contract][EMISSION_DATE]
-    # 5. Tutte le sedute dall'emissione all'ultimo fixing, inclusi.
-    last_fixing = future["date"].max()
-    market_dates = spot.index.get_level_values("date").unique().sort_values()
-    dates = market_dates[(market_dates >= EMISSION_DATE) & (market_dates <= last_fixing)]
-    sofr = prepare_sofr(SOFR_FILE, dates)
-    arguments = {"Kp": collar_strike_mm, "Kc": CALL_STRIKE, "contracts": CONTRACTS}
-    print("Hedging strategy: put_call")
-    # Execution and settlement use the unfiltered market data.
-    market_quotes = pd.read_parquet(
-        data_dir / "unpivoted_bid_offer_train_clean.parquet",
-        columns=["date", "option_ticker", "settlement_price", "option_bid", "option_ask"],
-    )
-    market_quotes["date"] = pd.to_datetime(market_quotes["date"])
-    backtest = run_backtest_leg_hedging(
-        dates, arguments, spot, smiles, quotes, sofr=sofr,
-        payment_date=last_fixing, market_quotes=market_quotes,
-    )
-    # Controllo sui dati reali: monitora che strike e pricing MM siano coerenti all'apertura.
-    initial_value_usd = 1_000_000 * backtest["collar_value_per_barrel"].iloc[0]
-    if not abs(initial_value_usd) < 0.01:
-        raise ValueError(f"Il collar MM non parte a costo zero: {initial_value_usd:.6f} USD")
-    # 6. Media dei P&L giornalieri al quadrato, inclusi i costi di apertura.
-    hedged_score = backtest["hedged_pnl"].pow(2).mean(skipna=False)
-    unhedged_score = backtest["collar_pnl"].pow(2).mean(skipna=False)
-    print(f"Sedute: {len(backtest)} (dal {dates[0]:%d/%m/%Y} al {dates[-1]:%d/%m/%Y})")
-    print(f"Punteggio con copertura e interessi SOFR: {hedged_score:,.2f} USD²")
-    print(f"Punteggio senza copertura: {unhedged_score:,.2f} USD²")
+def main(data_dir=None, output_dir=Path("output/backtest"), *, config=TRAIN, show=True):
+    if data_dir is not None:
+        config = config.with_data_dir(data_dir)
+    args, kwargs = load_market(config, compare_mc=True)
+    backtest = run_backtest_leg_hedging(*args, **kwargs)
+    initial_value = config.notional * backtest.collar_value_per_barrel.iloc[0]
+    if not abs(initial_value) < 0.01:
+        raise ValueError(f"Initial collar value: {initial_value:.6f} USD")
     save_backtest_report(backtest, output_dir)
-
-    plot_smiles(daily_smiles, EMISSION_DATE)
-    plt.show()
+    print(f"{len(backtest)} sessions through {backtest.index[-1]:%Y-%m-%d}; "
+          f"hedged MSE: {backtest.hedged_pnl.pow(2).mean(skipna=False):,.2f} USD²")
+    if show:
+        smiles = args[3]
+        plot_smiles({c: smiles[c][config.emission_date] for c in config.contracts}, config.emission_date)
+        plt.show()
     return backtest
 
 
-if __name__ == "__main__":
+def cli(default_output=Path("output/backtest")):
     parser = ArgumentParser()
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
-    parser.add_argument("--output-dir", type=Path, default=Path("output/backtest"))
+    add_data_args(parser)
+    parser.add_argument("--output-dir", type=Path, default=default_output)
+    parser.add_argument("--no-show", action="store_true")
     args = parser.parse_args()
-    main(args.data_dir, args.output_dir)
+    try:
+        main(output_dir=args.output_dir, config=selected_config(args), show=not args.no_show)
+    except ValueError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    cli()

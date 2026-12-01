@@ -13,7 +13,7 @@ from .model import (NIGFailure, Settings, brownian_correlation, calibrate,
 
 
 def collar_samples(today, arguments, spot, x, settings):
-    observed, future, steps = build_calendar(today, arguments['contracts'])
+    observed, future, steps = build_calendar(today, arguments['contracts'], arguments.get('schedule'))
     sigma, theta, kappa = parameters(x)
     # Senza secondo momento finito gli errori standard MC non sono affidabili.
     if np.any(1 - 4*kappa*theta - 4*kappa*sigma**2 <= 0):
@@ -50,7 +50,7 @@ class NIGHedge:
         # Il GBM resta anche la valorizzazione comune, non solo il fallback.
         legs = collar_leg_sensitivities(today, arguments, spot, smiles)
         record = dict(date=today, model='GBM', reason='settled')
-        if build_calendar(today, arguments['contracts'])[1].empty:
+        if build_calendar(today, arguments['contracts'], arguments.get('schedule'))[1].empty:
             self.records.append(record)
             return legs
         try:

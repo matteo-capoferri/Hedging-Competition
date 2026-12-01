@@ -1,4 +1,5 @@
 """Diagnostica manuale dei dati: python -m tests.quote_availability."""
+from argparse import ArgumentParser
 from pathlib import Path
 import json
 import sys
@@ -7,11 +8,16 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import add_data_args, selected_config
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
 
 root = Path(__file__).resolve().parents[1]
-data_dir = root if (root / 'unpivoted_bid_offer_train_clean.parquet').is_file() else root.parent
-raw = pd.read_parquet(data_dir / 'unpivoted_bid_offer_train_clean.parquet')
+parser = ArgumentParser()
+add_data_args(parser)
+config = selected_config(parser.parse_args())
+if config.parquet is None:
+    parser.error("Provide --parquet")
+raw = pd.read_parquet(config.parquet)
 raw['date'] = pd.to_datetime(raw['date'])
 raw['expiration'] = pd.to_datetime(raw['expiration'])
 liquid = filter_option_quotes(raw)
@@ -40,7 +46,7 @@ for ticker in tickers:
                          max=int(daily[name].max()), zero_days=int((daily[name] == 0).sum()),
                          active_mean=round(float(active[name].mean()), 2), active_min=int(active[name].min()))
     summary.append(row)
-    if ticker in ('COJ21','COK21'):
+    if ticker in config.contracts:
         low[ticker] = active.loc[active.filtered <= 4].reset_index().assign(date=lambda x:x.date.dt.strftime('%Y-%m-%d')).to_dict('records')
         bid, ask = original.option_bid, original.option_ask
         valid_market = np.isfinite(bid) & np.isfinite(ask) & (bid >= 0) & (ask >= bid)

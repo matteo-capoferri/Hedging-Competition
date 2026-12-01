@@ -27,7 +27,7 @@ def collar_leg_sensitivities(today, arguments, spot, smiles):
                     vegas=np.subtract(net[2], call[2]), strike=None),
         "call": dict(value=call[0], deltas=np.array(call[1]), vegas=np.array(call[2]), strike=None),
     }
-    observed, future, _ = build_calendar(today, arguments["contracts"])
+    observed, future, _ = build_calendar(today, arguments["contracts"], arguments.get("schedule"))
     april = arguments["contracts"][0]
     if not future["future_ticker"].eq(april).any():
         return legs

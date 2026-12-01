@@ -6,7 +6,9 @@ import pandas as pd
 
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
 from backtest.backtesting import evaluate_collar
-from preprocessing.build_calendar import build_calendar
+from config import TRAIN
+from dataclasses import replace
+from preprocessing.build_calendar import build_calendar, fixing_schedule
 from .experiment import (ScenarioFailure, ScenarioHedge, Settings, choose_quantities,
                          collar_changes, gaussian_grid, market_scenarios, run_experiment)
 
@@ -45,7 +47,7 @@ class ScenarioTests(unittest.TestCase):
             index=pd.MultiIndex.from_product([dates,('A','B')]))
         smiles = {c:{t:{'K':[10.,100.], 'IV':[v,v]} for t,v in
                     zip(dates,.3*np.exp(rng.normal(0,.03,30).cumsum()))} for c in ('A','B')}
-        return dict(today=dates[24],contracts=('A','B'),spot=spot,smiles=smiles)
+        return dict(today=dates[24], settings=dict(schedule=fixing_schedule(replace(TRAIN, contracts=('A','B')))), contracts=('A','B'),spot=spot,smiles=smiles)
 
     def test_scenarios_ignore_future_observations(self):
         day = self.market()
@@ -101,15 +103,16 @@ class ScenarioTests(unittest.TestCase):
 
     def test_next_day_pricing_includes_fixings_and_time_decay(self):
         contracts = ('A','B')
+        schedule = fixing_schedule(replace(TRAIN, contracts=contracts))
         for today in (pd.Timestamp('2021-01-29'),pd.Timestamp('2021-02-24')):
             with self.subTest(today=today):
                 horizon = today + pd.offsets.BDay(1)
-                observed,_,_ = build_calendar(today,contracts)
+                observed,_,_ = build_calendar(today,contracts,schedule)
                 values = {(r.date,r.future_ticker):60. for r in observed.itertuples()}
                 values.update({(today,'A'):60.,(today,'B'):62.})
                 spot = pd.DataFrame({'settlement':list(values.values())},index=pd.MultiIndex.from_tuples(values))
                 smiles = {c:{today:{'K':[10.,100.],'IV':[v,v]}} for c,v in zip(contracts,(.3,.35))}
-                args = dict(contracts=contracts,Kp=58.,Kc=65.,DF=.99,correlation=.8)
+                args = dict(schedule=schedule,contracts=contracts,Kp=58.,Kc=65.,DF=.99,correlation=.8)
                 base = evaluate_collar(today,'mm',args,spot,smiles)[0]
                 payment = pd.Timestamp('2021-02-26')
                 day = dict(today=today,contracts=contracts,spot=spot,smiles=smiles,settings=args,

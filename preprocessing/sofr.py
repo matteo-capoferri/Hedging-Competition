@@ -1,13 +1,29 @@
 import pandas as pd
+from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
 
 
 def prepare_sofr(csv_path, dates):
     """Allinea fixing pubblicati e crescita della cassa alle sedute del backtest."""
     dates = pd.DatetimeIndex(dates)
     data = pd.read_csv(csv_path, parse_dates=["observation_date"], na_values=".")
+    if data.observation_date.isna().any() or data.observation_date.duplicated().any():
+        raise ValueError(f"{csv_path}: missing or duplicate SOFR date")
+    if data.SOFR.abs().eq(float("inf")).any():
+        raise ValueError(f"{csv_path}: non-finite SOFR rate")
     fixings = data.set_index("observation_date")["SOFR"].dropna().sort_index() / 100
     if fixings.empty or fixings.index[0] >= dates[0] or fixings.index[-1] < dates[-1]:
         raise ValueError("Servono i fixing SOFR dal giorno precedente fino a fine backtest.")
+
+    # SOFR publication days in the lab periods (FRED SOFR, NY Fed).
+    start = dates[0] - pd.Timedelta(days=10)
+    end = dates[-1]
+    holidays = USFederalHolidayCalendar().holidays(start, end).union(GoodFriday.dates(start, end))
+    holidays = holidays.difference(pd.to_datetime(["2021-06-18", "2021-12-31"]))
+    sessions = pd.bdate_range(start, end).difference(holidays)
+    previous = sessions[sessions < dates[0]][-1]
+    missing = sessions[sessions >= previous].difference(fixings.index)
+    if len(missing):
+        raise ValueError(f"{csv_path}: missing SOFR observation on {missing[0].date()}")
 
     # Un fixing diventa pubblico il giorno lavorativo SOFR successivo.
     published = fixings.shift(1)
