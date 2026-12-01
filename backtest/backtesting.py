@@ -3,10 +3,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from backtest.option_marks import mark_option
 from models.estimate_rho import estimate_rho
-from models.estimate_iv_beta import estimate_iv_beta
-from models.estimate_delta_beta import estimate_delta_beta
 from models.black76 import implied_volatility, black_greeks
 from preprocessing.sofr import discount_factor
 from sensitivities.collar_vegas import collar_vegas
@@ -53,74 +50,6 @@ def evaluate_collar(today, method, today_args, spot, smiles):
     )
 
     return collar_value, (delta_april, delta_may), (vega_april, vega_may)
-
-
-def prepare_options(today, contracts, spot, quotes, chosen_options, prev_option_tickers, delta_weights, market_quotes=None):
-    """
-    INPUT:
-        today, contracts = valuation date and the two collar futures.
-        spot, quotes = market histories; quotes may be None.
-        chosen_options = previous selections; prev_option_tickers = actual holdings.
-        delta_weights = last valid proxy coefficients, updated when a fit is available.
-    OUTPUT:
-        chosen_options = new selections by collar leg.
-        option_quotes, option_greeks = quotes and Greeks by ticker, including old holdings.
-        option_results = selection details for the daily report.
-    """
-    chosen_options = chosen_options.copy()
-    option_results = {}  # Report columns by collar leg: selections, holdings and costs.
-    option_quotes = {}   # Full quote rows by ticker, including old holdings for MTM.
-    option_greeks = {}   # Today's delta/vega by ticker, reused for actual holdings.
-    if quotes is not None:
-        daily = quotes.loc[quotes.date == today]
-        raw = quotes if market_quotes is None else market_quotes
-        daily_market = raw.loc[raw.date == today]
-        for contract, leg in zip(contracts, ("april", "may")):
-            excluded = []
-            iv_beta, beta_r2 = None, None
-            while True:
-                chosen_option = select_option(today, contract, quotes, chosen_options[contract], excluded)
-                if chosen_option is None:
-                    break
-                option_underlying = chosen_option["actual_underlying_ticker"]
-                iv_beta, beta_r2 = estimate_iv_beta(today, contract, option_underlying, quotes)
-                weights = estimate_delta_beta(today, option_underlying, contracts, spot, quotes)
-                if iv_beta is not None and weights is not None:
-                    delta_weights[option_underlying] = weights
-                    break
-                # Exclude this underlying from today's selection, not from the history.
-                excluded.append(option_underlying)
-            chosen_options[contract] = chosen_option
-            option_results[f"selected_{leg}_iv_beta"] = iv_beta
-            option_results[f"selected_{leg}_beta_r2"] = beta_r2
-            for field in ("ticker", "delta", "vega", "quote_date"):
-                option_results[f"selected_{leg}_{field}"] = None
-            if chosen_option is None:
-                continue
-            mark, greek_quote = mark_option(today, chosen_option, daily, daily_market, spot)
-            chosen_delta, chosen_vega = evaluate_option(today, greek_quote, spot, quotes)
-            option_results.update({f"selected_{leg}_ticker": chosen_option["option_ticker"],
-                                   f"selected_{leg}_delta": chosen_delta,
-                                   f"selected_{leg}_vega": chosen_vega,
-                                   f"selected_{leg}_quote_date": chosen_option["date"]})
-            option_quotes[chosen_option["option_ticker"]] = mark
-            option_greeks[chosen_option["option_ticker"]] = (chosen_delta, chosen_vega)
-
-        # Cover yesterday's holdings not already valued among today's selections.
-        # Their quotes are needed for MTM/closing, and their Greeks if closing fails.
-        # Current settlements need not pass IV filters; no frozen historical marks.
-        for contract in contracts:
-            held_ticker = prev_option_tickers[contract]
-            if held_ticker is None or held_ticker in option_quotes:
-                continue
-            history = quotes.loc[(quotes["option_ticker"] == held_ticker)
-                                 & (quotes["date"] <= today)].sort_values("date")
-            metadata = history.iloc[-1]
-            mark, greek_quote = mark_option(today, metadata, daily, daily_market, spot)
-            option_quotes[held_ticker] = mark
-            option_greeks[held_ticker] = evaluate_option(today, greek_quote, spot, quotes)
-
-    return chosen_options, option_quotes, option_greeks, option_results
 
 
 def select_option(today, contract, quotes, previous=None, excluded=()):
@@ -224,49 +153,6 @@ def evaluate_option(today, option, spot, quotes):
         (option["expiration"] - today).days / 365,
         option_iv, option["option_type"],
     )
-
-
-def settle_day(today, contracts, spot, option_quotes, prev_futures, prev_option_qty,
-               prev_option_tickers, prev_future_prices, prev_option_prices,
-               prev_cash, cash_growth, collar_value, prev_collar_value,
-               execution_pnl, option_execution_pnl, barrels, lot_size):
-    """
-    INPUT:
-        today, contracts, spot, option_quotes = today's date, contracts and marks.
-        prev_futures, prev_option_qty, prev_option_tickers = yesterday's holdings.
-        prev_future_prices, prev_option_prices = yesterday's settlement prices.
-        prev_cash, cash_growth = previous cash balance and its interest factor.
-        collar_value, prev_collar_value = today's and yesterday's collar value per barrel.
-        execution_pnl, option_execution_pnl = today's futures and option execution costs.
-        barrels, lot_size = collar notional and barrels per traded contract.
-    OUTPUT:
-        cash = updated cash balance.
-        pnl = daily P&L components and portfolio value in USD.
-
-    Settle yesterday's quantities; today's trades contribute execution costs only.
-    """
-    futures_pnl = 0.0
-    options_pnl = 0.0
-    for contract in contracts:
-        if prev_futures[contract] != 0:
-            price_change = spot.at[(today, contract), "settlement"] - prev_future_prices[contract]
-            futures_pnl += prev_futures[contract] * lot_size * price_change
-        old_ticker = prev_option_tickers[contract]
-        if old_ticker is not None:
-            price_change = option_quotes[old_ticker]["settlement_price"] - prev_option_prices[old_ticker]
-            options_pnl += prev_option_qty[contract] * lot_size * price_change
-
-    interest_pnl = prev_cash * (cash_growth - 1)
-    collar_pnl = barrels * (collar_value - (0.0 if prev_collar_value is None else prev_collar_value))
-    cash = prev_cash + futures_pnl + options_pnl + execution_pnl + option_execution_pnl + interest_pnl
-    daily_pnl = collar_pnl + cash - prev_cash
-
-    return cash, {
-        "collar_pnl": collar_pnl, "futures_pnl": futures_pnl, "options_pnl": options_pnl,
-        "execution_pnl": execution_pnl, "option_execution_pnl": option_execution_pnl,
-        "interest_pnl": interest_pnl, "hedged_pnl": daily_pnl,
-        "cash": cash, "portfolio_value": barrels * collar_value + cash,
-    }
 
 
 def check_accounting(result):

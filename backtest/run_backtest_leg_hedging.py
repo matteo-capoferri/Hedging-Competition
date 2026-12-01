@@ -1,4 +1,4 @@
-"""Separate experiment: python -m backtest.run_backtest_leg_hedging"""
+"""Put/call hedging: python -m backtest.run_backtest_leg_hedging"""
 import warnings
 from pathlib import Path
 

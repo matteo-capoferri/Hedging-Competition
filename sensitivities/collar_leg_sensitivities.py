@@ -16,11 +16,12 @@ def collar_leg_sensitivities(today, arguments, spot, smiles):
             Values are per barrel; sensitivities are ordered April, May.
             Signs include the collar position: long put, SHORT call.
 
-    Reuse MM pricing. A zero-strike put has zero value, so Kp=0 isolates
+    Use arguments['method'] (default 'mm'). A zero-strike put has zero value, so Kp=0 isolates
     the short call; subtracting it from the collar gives the long put.
     """
-    net = evaluate_collar(today, "mm", arguments, spot, smiles)
-    call = evaluate_collar(today, "mm", dict(arguments, Kp=0.0), spot, smiles)
+    method = arguments.get("method", "mm")
+    net = evaluate_collar(today, method, arguments, spot, smiles)
+    call = evaluate_collar(today, method, dict(arguments, Kp=0.0), spot, smiles)
     legs = {
         "put": dict(value=net[0]-call[0], deltas=np.subtract(net[1], call[1]),
                     vegas=np.subtract(net[2], call[2]), strike=None),

@@ -10,6 +10,22 @@ from sensitivities.collar_leg_sensitivities import collar_leg_sensitivities
 
 
 class LegHedgingTests(unittest.TestCase):
+    def test_monte_carlo_legs_match_shared_pricing_and_greeks(self):
+        day = pd.Timestamp("2021-01-15")
+        contracts = ("COJ21", "COK21")
+        spot = pd.DataFrame({'settlement': [60., 64.]},
+                            index=pd.MultiIndex.from_product([[day], contracts]))
+        smiles = {c: {day: {'K': [20., 100.], 'IV': [.3, .3]}} for c in contracts}
+        args = dict(Kp=55., Kc=65., contracts=contracts, DF=.99, correlation=.8,
+                    method='MonteCarlo', n_paths=2000, seed=7)
+        legs = collar_leg_sensitivities(day, args, spot, smiles)
+        value, deltas, vegas = evaluate_collar(day, 'MonteCarlo', args, spot, smiles)
+        self.assertAlmostEqual(legs['put']['value']+legs['call']['value'], value)
+        np.testing.assert_allclose(legs['put']['deltas']+legs['call']['deltas'], deltas, atol=1e-12)
+        np.testing.assert_allclose(legs['put']['vegas']+legs['call']['vegas'], vegas, atol=1e-12)
+        self.assertGreater(legs['put']['value'], 0.)
+        self.assertLess(legs['call']['value'], 0.)
+
     def test_leg_signs_and_sum_match_original_collar(self):
         day = pd.Timestamp("2021-01-15")
         spot = pd.DataFrame({"settlement": [60., 64.]},

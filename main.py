@@ -4,7 +4,6 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from backtest.run_backtest import run_backtest
 from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
 from models.estimate_rho import estimate_rho
 from models.extract_smile import extract_smile
@@ -24,13 +23,9 @@ if not (DATA_DIR / "unpivoted_bid_offer_train_clean.parquet").is_file():
 EMISSION_DATE = pd.Timestamp("2020-01-06")
 CONTRACTS = ("COJ21", "COK21")
 CALL_STRIKE = 78
-# "net_vega": previous hedge; "put_call": separate April put/call hedges.
-HEDGING = "put_call"
 
 
-def main(data_dir=DATA_DIR, output_dir=Path("output/backtest"), hedging=HEDGING):
-    if hedging not in ("net_vega", "put_call"):
-        raise ValueError("Hedging must be 'net_vega' or 'put_call'")
+def main(data_dir=DATA_DIR, output_dir=Path("output/backtest")):
     # 1. Prepare market data and calendar
     quotes, spot = prepare_market_data(data_dir, EMISSION_DATE, CONTRACTS, all_options=True)
     rho = estimate_rho(EMISSION_DATE, spot, CONTRACTS)
@@ -67,23 +62,17 @@ def main(data_dir=DATA_DIR, output_dir=Path("output/backtest"), hedging=HEDGING)
     dates = market_dates[(market_dates >= EMISSION_DATE) & (market_dates <= last_fixing)]
     sofr = prepare_sofr(SOFR_FILE, dates)
     arguments = {"Kp": collar_strike_mm, "Kc": CALL_STRIKE, "contracts": CONTRACTS}
-    print("Hedging strategy:", hedging)
-    # Both strategies use the same unfiltered execution and settlement data.
+    print("Hedging strategy: put_call")
+    # Execution and settlement use the unfiltered market data.
     market_quotes = pd.read_parquet(
         data_dir / "unpivoted_bid_offer_train_clean.parquet",
         columns=["date", "option_ticker", "settlement_price", "option_bid", "option_ask"],
     )
     market_quotes["date"] = pd.to_datetime(market_quotes["date"])
-    if hedging == "put_call":
-        backtest = run_backtest_leg_hedging(
-            dates, arguments, spot, smiles, quotes, sofr=sofr,
-            payment_date=last_fixing, market_quotes=market_quotes,
-        )
-    else:
-        backtest = run_backtest(
-            dates, arguments, spot, smiles, sofr=sofr,
-            payment_date=last_fixing, method="mm", quotes=quotes, market_quotes=market_quotes,
-        )
+    backtest = run_backtest_leg_hedging(
+        dates, arguments, spot, smiles, quotes, sofr=sofr,
+        payment_date=last_fixing, market_quotes=market_quotes,
+    )
     # Controllo sui dati reali: monitora che strike e pricing MM siano coerenti all'apertura.
     initial_value_usd = 1_000_000 * backtest["collar_value_per_barrel"].iloc[0]
     if not abs(initial_value_usd) < 0.01:
@@ -105,6 +94,5 @@ if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--output-dir", type=Path, default=Path("output/backtest"))
-    parser.add_argument("--hedging", choices=("net_vega", "put_call"), default=HEDGING)
     args = parser.parse_args()
-    main(args.data_dir, args.output_dir, args.hedging)
+    main(args.data_dir, args.output_dir)

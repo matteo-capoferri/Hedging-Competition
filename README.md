@@ -59,11 +59,49 @@ sono raccolte solo nei test contabili, senza appesantire il ciclo del backtest.
 Per verificare pricing, sensibilita', filtri e contabilità su dati sintetici, usare
 `python -m unittest discover -s tests -v` con l'interprete dell'ambiente.
 
-## Prezzi mancanti e confronto delle strategie
+## Confronto Monte Carlo e moment matching
 
-`--hedging put_call` (default) copre separatamente put e call su aprile e il
-vega netto su maggio. `--hedging net_vega` usa la strategia precedente.
-Entrambe leggono settlement e prezzi di chiusura dall'archivio non filtrato;
+La funzione `collar_leg_sensitivities` accetta `arguments['method']`:
+`'mm'` (default) oppure `'MonteCarlo'`, con `n_paths` e `seed` già supportati
+dal simulatore. Il lancio principale mantiene il moment matching.
+
+Il confronto manuale riutilizza il backtest e cambia soltanto le sensitività
+della copertura: strike, valorizzazione del collar, selezione degli strumenti
+e prezzi delle opzioni restano comuni. Il prezzo MC viene registrato separatamente.
+Il caricamento dati è riutilizzato dall'esperimento NIG, senza eseguirne il modello.
+
+```powershell
+python -m tests.compare_monte_carlo --benchmark-only
+python -m tests.compare_monte_carlo --paths 25000 --seeds 42 7
+```
+
+Tempi, prezzi e risultati sono salvati in `output/monte_carlo` (escluso da Git).
+Le misure dei tempi escludono il caricamento dati, riportato separatamente nel log.
+I numeri casuali sono condivisi fra base e bump come nel simulatore esistente;
+seed diversi verificano la sensibilità al campionamento. Non sono state aggiunte
+nuove tecniche di riduzione della varianza né modifiche al modello GBM.
+
+Confronto sulle 297 sedute dal 6 gennaio 2020 al 26 febbraio 2021:
+
+| Sensitività | MSE del P&L giornaliero | Variazione MSE | Costi di esecuzione (USD) | Tempo |
+| --- | ---: | ---: | ---: | ---: |
+| Moment matching | 4.464.244.305 | — | 1.111.840 | 45 s |
+| MC, 25.000 percorsi, seed 42 | 4.490.771.337 | +0,59% | 1.123.990 | 307 s |
+| MC, 25.000 percorsi, seed 7 | 4.454.971.730 | −0,21% | 1.125.070 | 301 s |
+
+Un MSE minore è migliore. A questa numerosità il vantaggio non è stabile fra
+i due seed: il default resta MM. I tempi MC includono anche il calcolo MM usato
+come riferimento comune. A 100.000 percorsi è stato misurato soltanto il costo
+del calcolo delle sensitività su tre date, non un backtest completo: circa
+6–7 secondi nelle due date con tutti i fixing ancora futuri, contro 1,6–2 secondi
+con 25.000 percorsi e circa 0,06 secondi con MM.
+Questi risultati non valutano il periodo riservato 6 aprile 2021–22 dicembre 2022
+e non dimostrano che MC sia peggiore dopo una verifica di convergenza.
+
+## Strategia e prezzi mancanti
+
+La strategia `put_call` copre separatamente put e call su aprile e il
+vega netto su maggio. Legge settlement e prezzi di chiusura dall'archivio non filtrato;
 i criteri di selezione delle nuove opzioni restano invariati.
 
 Un bid/ask mancante non viene riempito con una quotazione storica. Gli ordini

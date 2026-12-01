@@ -4,7 +4,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from backtest.run_backtest import run_backtest
+from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
 from backtest.hedge import rebalance_future
 from backtest.backtesting import check_accounting
 
@@ -14,10 +14,10 @@ class BacktestAccountingTests(unittest.TestCase):
         dates = pd.date_range("2021-02-24", periods=len(prices))
         contracts = ("COJ21", "COK21")
         spot = pd.DataFrame({
-            "settlement": prices,
-            "bid": prices if bids is None else bids,
-            "ask": prices if asks is None else asks,
-        }, index=pd.MultiIndex.from_product([dates, [contracts[0]]]))
+            "settlement": np.repeat(prices, 2),
+            "bid": np.repeat(prices if bids is None else bids, 2),
+            "ask": np.repeat(prices if asks is None else asks, 2),
+        }, index=pd.MultiIndex.from_product([dates, contracts]))
         sofr = None if growth is None else pd.DataFrame(
             {"known_rate": 0.0, "cash_growth": growth}, index=dates
         )
@@ -37,30 +37,34 @@ class BacktestAccountingTests(unittest.TestCase):
             })
             return actual, pnl
 
-        with patch("backtest.backtesting.price_and_deltas", side_effect=valuations), \
-             patch("backtest.backtesting.collar_vegas", return_value=(0.0, 0.0)), \
+        legs = [dict(put=dict(value=v, deltas=np.array([a, m]), vegas=np.zeros(2), strike=None),
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None))
+                for v, a, m in valuations]
+        quotes = pd.DataFrame(columns=['date', 'option_ticker'])
+        with patch("backtest.run_backtest_leg_hedging.collar_leg_sensitivities", side_effect=legs), \
+             patch("backtest.run_backtest_leg_hedging.select_option", return_value=None), \
              patch("backtest.backtesting.estimate_rho", return_value=0.8), \
-             patch("backtest.hedge.rebalance_future", side_effect=monitor_rebalance):
-            result = run_backtest(
+             patch("backtest.run_backtest_leg_hedging.rebalance_future", side_effect=monitor_rebalance):
+            result = run_backtest_leg_hedging(
                 dates, dict(Kp=50, Kc=78, DF=1.0, contracts=contracts),
-                spot, {}, barrels=1000, lot_size=1000,
-                sofr=sofr, payment_date=dates[-1], method="mm",
+                spot, {}, quotes, barrels=1000, lot_size=1000,
+                sofr=sofr, payment_date=dates[-1],
             )
         # Ogni scenario controlla sia la riconciliazione giornaliera sia quella cumulata.
         np.testing.assert_allclose(result["accounting_error"], 0, atol=1e-8)
-        self.assertAlmostEqual(result["delta_hedged_pnl"].sum(),
+        self.assertAlmostEqual(result["hedged_pnl"].sum(),
                                result["portfolio_value"].iloc[-1])
         return result
 
     def test_constant_market_has_zero_pnl(self):
         result = self.run_scenario([(0, -1, 0)] * 2, [60, 60])
-        np.testing.assert_allclose(result["delta_hedged_pnl"], 0)
+        np.testing.assert_allclose(result["hedged_pnl"], 0)
         self.assertEqual([d["status"] for d in self.diagnostics], ["executed", "no_trade"])
 
     def test_nonzero_initial_mark_is_included(self):
         result = self.run_scenario([(2, 0, 0)], [60])
         self.assertEqual(result["collar_pnl"].iloc[0], 2000)
-        self.assertEqual(result["delta_hedged_pnl"].iloc[0], 2000)
+        self.assertEqual(result["hedged_pnl"].iloc[0], 2000)
 
     def test_previous_position_earns_move_before_closing(self):
         result = self.run_scenario([(0, -1, 0), (0, 0, 0)], [60, 61])
@@ -99,7 +103,7 @@ class BacktestAccountingTests(unittest.TestCase):
         result = self.run_scenario([(0, 0, 0), (3, 0, 0)], [60, 60])
         self.assertEqual(result["cash"].iloc[-1], 0)
         self.assertEqual(result["portfolio_value"].iloc[-1], 3000)
-        self.assertEqual(result["delta_hedged_pnl"].sum(), 3000)
+        self.assertEqual(result["hedged_pnl"].sum(), 3000)
 
     def test_nonfinite_valuation_fails_reconciliation(self):
         with self.assertRaisesRegex(ValueError, "riconcilia"):
@@ -108,6 +112,6 @@ class BacktestAccountingTests(unittest.TestCase):
     def test_accounting_monitor_rejects_inconsistent_pnl(self):
         # Verifica che il controllo attivo anche in produzione rilevi un errore reale.
         result = pd.DataFrame({"portfolio_value": [0.0, 1000.0],
-                               "delta_hedged_pnl": [0.0, 900.0]})
+                               "hedged_pnl": [0.0, 900.0]})
         with self.assertRaisesRegex(ValueError, "riconcilia"):
             check_accounting(result)

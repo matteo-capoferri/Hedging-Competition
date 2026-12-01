@@ -2,8 +2,9 @@ import unittest
 from unittest.mock import patch
 
 import pandas as pd
+import numpy as np
 
-from backtest.run_backtest import run_backtest
+from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
 from backtest.hedge import rebalance_option
 from models.black76 import black_76
 from models.estimate_delta_beta import estimate_delta_beta
@@ -73,44 +74,45 @@ class OptionRebalanceTests(unittest.TestCase):
             quotes.loc[quotes.option_ticker == "new", "actual_underlying_ticker"] = "B" if proxy is True else proxy
         selections = []
         for day, ticker in zip(dates, ("old", "old", "new")):
-            selections.extend([quotes.loc[(quotes.date == day) & (quotes.option_ticker == ticker)].iloc[0], None])
+            selections.append(quotes.loc[(quotes.date == day) & (quotes.option_ticker == ticker)].iloc[0])
         spot = pd.DataFrame(dict(settlement=60., bid=60., ask=60.),
                             index=pd.MultiIndex.from_product([dates, ["A", "B"]]))
-        with patch("backtest.hedge.estimate_delta_beta", side_effect=lambda day, underlying, contracts, spot, quotes:
+        # La gamba May esercita selezione, sostituzione e proxy della strategia attiva.
+        legs = [dict(put=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None),
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.array([0., v]), strike=None))
+                for v in (-2., -3., -3.)]
+        with patch("backtest.run_backtest_leg_hedging.select_option", side_effect=selections), \
+             patch("backtest.run_backtest_leg_hedging.estimate_delta_beta", side_effect=lambda day, underlying, contracts, spot, quotes:
                    (.4, .7) if underlying == "C" else estimate_delta_beta(day, underlying, contracts, spot, quotes)), \
-             patch("backtest.backtesting.select_option", side_effect=selections), \
-             patch("backtest.backtesting.estimate_delta_beta", side_effect=lambda day, underlying, contracts, spot, quotes:
-                   (.4, .7) if underlying == "C" else estimate_delta_beta(day, underlying, contracts, spot, quotes)), \
-             patch("backtest.backtesting.estimate_iv_beta", side_effect=lambda day, target, underlying, quotes:
+             patch("backtest.run_backtest_leg_hedging.estimate_iv_beta", side_effect=lambda day, target, underlying, quotes:
                    (iv_beta if target != underlying else 1., 1.)), \
-             patch("backtest.backtesting.price_and_deltas", return_value=(0., 0., 0.)), \
-             patch("backtest.backtesting.collar_vegas", side_effect=[(-2., 0.), (-3., 0.), (-3., 0.)]), \
+             patch("backtest.run_backtest_leg_hedging.collar_leg_sensitivities", side_effect=legs), \
              patch("backtest.backtesting.implied_volatility", return_value=.3), \
              patch("backtest.backtesting.black_greeks",
                    side_effect=lambda future, strike, time, vol, kind: (.5 if strike == 60 else .8, 10.)):
             sofr = None if cash_growth is None else pd.DataFrame(
                 dict(known_rate=0., cash_growth=cash_growth), index=dates)
-            return run_backtest(dates, dict(contracts=("A", "B"), DF=1.), spot, {}, quotes=quotes,
-                                sofr=sofr, payment_date=dates[-1])
+            return run_backtest_leg_hedging(dates, dict(contracts=("B", "A"), DF=1.), spot, {}, quotes,
+                                           sofr=sofr, payment_date=dates[-1])
 
     def test_same_ticker_adjusts_and_new_ticker_closes_then_opens(self):
         result = self.run_case()
-        self.assertEqual(result.held_april_quantity.tolist(), [200, 300, 300])
-        self.assertEqual(result.held_april_ticker.tolist(), ["old", "old", "new"])
-        for actual, expected in zip(result.option_april_execution_pnl, [-20000, -10000, -60000]):
+        self.assertEqual(result.held_may_quantity.tolist(), [200, 300, 300])
+        self.assertEqual(result.held_may_ticker.tolist(), ["old", "old", "new"])
+        for actual, expected in zip(result.option_execution_pnl, [-20000, -10000, -60000]):
             self.assertAlmostEqual(actual, expected)
         for actual, expected in zip(result.cash, [-20000, -30000, -90000]):
             self.assertAlmostEqual(actual, expected)
         self.assertLess(result.accounting_error.abs().max(), 1e-6)
-        self.assertEqual(result.position_april.tolist(), [-100, -150, -240])
-        self.assertTrue((result.position_may == 0).all())
+        self.assertEqual(result.position_may.tolist(), [-100, -150, -240])
+        self.assertTrue((result.position_april == 0).all())
 
     def test_failed_close_does_not_open_replacement(self):
         result = self.run_case(missing_close=True)
-        self.assertEqual(result.iloc[-1].held_april_ticker, "old")
-        self.assertEqual(result.iloc[-1].held_april_quantity, 300)
-        self.assertEqual(result.iloc[-1].option_april_execution_pnl, 0)
-        self.assertEqual(result.iloc[-1].position_april, -150)  # Old delta, not replacement delta.
+        self.assertEqual(result.iloc[-1].held_may_ticker, "old")
+        self.assertEqual(result.iloc[-1].held_may_quantity, 300)
+        self.assertEqual(result.iloc[-1].option_execution_pnl, 0)
+        self.assertEqual(result.iloc[-1].position_may, -150)  # Old delta, not replacement delta.
 
     def test_mtm_uses_previous_quantities_even_on_replacement_day(self):
         result = self.run_case(price_step=1)
@@ -130,20 +132,20 @@ class OptionRebalanceTests(unittest.TestCase):
         expected = 300 * 1000 * (black_76(60., 60., 88/365, .3, 'Call') - 5.)
         self.assertAlmostEqual(result.options_pnl.iloc[2], expected, places=5)
         self.assertEqual(result.model_option_marks.tolist(), [0, 0, 1])
-        self.assertEqual(result.held_april_mark_source.iloc[-1], 'model')
+        self.assertEqual(result.held_may_mark_source.iloc[-1], 'model')
 
     def test_proxy_opens_and_its_delta_is_hedged_on_its_own_future(self):
         result = self.run_case(proxy=True, iv_beta=2.)
-        self.assertEqual(result.iloc[-1].held_april_ticker, "new")
-        self.assertEqual(result.iloc[-1].held_april_quantity, 600)
-        self.assertEqual(result.iloc[-1].position_april, 0)
-        self.assertEqual(result.iloc[-1].position_may, -480)
-        self.assertAlmostEqual(result.iloc[-1].option_april_execution_pnl, -90000)
+        self.assertEqual(result.iloc[-1].held_may_ticker, "new")
+        self.assertEqual(result.iloc[-1].held_may_quantity, 600)
+        self.assertEqual(result.iloc[-1].position_may, 0)
+        self.assertEqual(result.iloc[-1].position_april, -480)
+        self.assertAlmostEqual(result.iloc[-1].option_execution_pnl, -90000)
         self.assertLess(result.accounting_error.abs().max(), 1e-6)
 
     def test_third_underlying_delta_is_split_across_both_futures(self):
         result = self.run_case(proxy="C", iv_beta=2.)
-        self.assertEqual(result.iloc[-1].held_april_quantity, 600)
+        self.assertEqual(result.iloc[-1].held_may_quantity, 600)
         self.assertEqual(result.iloc[-1].position_april, -192)
         self.assertEqual(result.iloc[-1].position_may, -336)
         self.assertAlmostEqual(result.iloc[-1].option_execution_pnl, -90000)
