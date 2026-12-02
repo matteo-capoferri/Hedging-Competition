@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import PchipInterpolator
 
 from sensitivities.price_and_deltas import price_and_deltas
 from models.simulate_paths import simulate_paths
@@ -32,16 +33,16 @@ class SensTests(unittest.TestCase):
         _, future, steps = build_calendar(self.day, self.contracts)
         mask = future["future_ticker"].eq(self.contracts[0]).to_numpy()
         forward = np.where(mask, 60.0, 64.0).mean()
-        shocks = np.random.default_rng(123).standard_normal((2000, len(steps), 2))
+        z = np.random.default_rng(123).standard_normal((1000, len(steps), 2))
+        shocks = np.concatenate((z, -z), axis=0)
         def price(april, may):
             values = []
             bumped_forward = np.where(mask, april, may).mean()
             # Independent interpolation on fixed moneyness nodes.
-            vols = [tuple(np.interp(
-                strike / bumped_forward,
+            vols = [tuple(float(PchipInterpolator(
                 np.array(self.smiles[contract][self.day]["K"]) / reference,
                 self.smiles[contract][self.day]["IV"],
-            ) for contract, reference in zip(self.contracts, [60, 64]))
+            )(strike / bumped_forward)) for contract, reference in zip(self.contracts, [60, 64]))
                 for strike in [58, 65]]
             for strike, kind, pair in zip([58, 65], ["Put", "Call"], vols):
                 a, m = simulate_paths(april, may, *pair, steps,
@@ -56,6 +57,9 @@ class SensTests(unittest.TestCase):
         with patch("pricing.simulate_leg.simulate_paths", wraps=simulate_paths) as simulator:
             value, april, may = price_and_deltas(self.day, "MonteCarlo", self.args, self.spot, self.smiles)
         self.assertEqual(simulator.call_count, 10)
+        cached = simulator.call_args_list[0].kwargs["brownians"]
+        self.assertTrue(all(call.kwargs["brownians"] is cached
+                            for call in simulator.call_args_list))
         self.assertAlmostEqual(value, price(60.0, 64.0))
         np.testing.assert_allclose([april, may], expected, rtol=1e-9, atol=1e-10)
         self.assertTrue(april <= 0 and may <= 0)

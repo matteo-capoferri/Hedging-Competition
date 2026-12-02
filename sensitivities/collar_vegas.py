@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from models.estimate_rho import estimate_rho
+from models.simulate_paths import prepare_brownians
 from preprocessing.build_calendar import build_calendar
 from preprocessing.market_inputs import market_inputs
 from preprocessing.read_fixings import read_fixings
@@ -47,8 +48,14 @@ def collar_vegas(today, method, pricing_arguments, spot, smiles, bump=0.0001):
         arguments["seed"] = int(np.random.default_rng().integers(0, 2**32))
 
     make_pricer = make_collar_pricer_mm if method == "mm" else make_collar_pricer
+    simulation = {}
+    if method == "MonteCarlo":
+        simulation["brownians"] = prepare_brownians(
+            time_steps, arguments.get("n_paths", 100_000), arguments["correlation"],
+            arguments.get("seed", 42), antithetic=arguments.get("antithetic", True))
     base_pricer = make_pricer(
-        observed_prices, uses_april, time_steps, april_market, may_market, arguments
+        observed_prices, uses_april, time_steps, april_market, may_market, arguments,
+        **simulation,
     )
     price_april, price_may = april_market[0], may_market[0]
     base_value = base_pricer(price_april, price_may)
@@ -65,7 +72,8 @@ def collar_vegas(today, method, pricing_arguments, spot, smiles, bump=0.0001):
         }
         markets[index] = (price, shifted_smile)
         shifted_pricer = make_pricer(
-            observed_prices, uses_april, time_steps, markets[0], markets[1], arguments
+            observed_prices, uses_april, time_steps, markets[0], markets[1], arguments,
+            **simulation,
         )
         shifted_value = shifted_pricer(price_april, price_may)
         vegas[index] = (shifted_value - base_value) / bump

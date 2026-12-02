@@ -75,6 +75,17 @@ Per verificare pricing, sensibilita', filtri e contabilità su dati sintetici, u
 
 ## Confronto Monte Carlo e moment matching
 
+Il Monte Carlo usa di default variabili antitetiche: `n_paths` comprende sia
+gli scenari originali sia quelli con shock opposti. Con un numero dispari,
+uno scenario resta senza coppia. `antithetic=False` permette il confronto con
+il campionamento indipendente precedente; gli shock forniti esplicitamente
+sono sempre rispettati senza modificarli.
+`prepare_brownians` precalcola tempi e browniani correlati, riutilizzati nella
+ricerca dello strike, tra put e call e nei bump di prezzo e volatilita'.
+Il cambio di campionamento modifica i risultati MC anche a seed invariato;
+il moment matching non cambia. Le coppie non sono osservazioni indipendenti:
+eventuali errori standard vanno stimati sulle medie di coppia.
+
 La funzione `collar_leg_sensitivities` accetta `arguments['method']`:
 `'mm'` (default) oppure `'MonteCarlo'`, con `n_paths` e `seed` già supportati
 dal simulatore. Il lancio principale mantiene il moment matching.

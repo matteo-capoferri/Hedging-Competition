@@ -1,11 +1,11 @@
-import numpy as np
+from models.simulate_paths import prepare_brownians
 
 from pricing.price_collar import price_collar
 from pricing.simulate_leg import simulate_leg
 
 
 def make_collar_pricer(observed_prices, uses_april, time_steps, april_market,
-                       may_market, pricing_arguments):
+                       may_market, pricing_arguments, *, brownians=None):
     """Prepara una valutazione riutilizzabile ai prezzi correnti e nei bump."""
     put_strike = pricing_arguments["Kp"]
     call_strike = pricing_arguments["Kc"]
@@ -17,9 +17,10 @@ def make_collar_pricer(observed_prices, uses_april, time_steps, april_market,
     n_paths = pricing_arguments.get("n_paths", 100_000)
     seed = pricing_arguments.get("seed", 42)
 
-    # Stessi shock per il prezzo base e per i bump di entrambe le gambe.
-    rng = np.random.default_rng(seed)
-    shocks = rng.standard_normal((n_paths, n_remaining, 2))
+    # Browniani correlati precalcolati, comuni alle gambe e ai bump.
+    if brownians is None:
+        brownians = prepare_brownians(time_steps, n_paths, correlation, seed,
+                                     antithetic=pricing_arguments.get("antithetic", True))
 
     # Gli strike equivalenti dipendono solo dai fixing già osservati.
     residual_put = (n_fixings * put_strike - observed_sum) / n_remaining
@@ -29,7 +30,7 @@ def make_collar_pricer(observed_prices, uses_april, time_steps, april_market,
         """Rivaluta il collar mantenendo fissi gli shock e gli smile di riferimento."""
         put_paths, call_paths = [
             simulate_leg(strike, (april, may), april_market, may_market,
-                          uses_april, time_steps, correlation, shocks)
+                          uses_april, time_steps, correlation, brownians=brownians)
             for strike in (residual_put, residual_call)
         ]
         return price_collar(

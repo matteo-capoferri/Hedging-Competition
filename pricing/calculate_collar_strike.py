@@ -1,11 +1,11 @@
 import numpy as np
 
-from models.simulate_paths import simulate_paths
+from models.simulate_paths import prepare_brownians, simulate_paths
 from pricing.find_K import find_K
 from pricing.select_vols import select_vols
 
 def calculate_collar_strike(price_april, price_may, smiles, date, contracts, future, time_steps, call_strike,
-                            n_paths=100_000, correlation=0.8, seed=42):
+                            n_paths=100_000, correlation=0.8, seed=42, antithetic=True):
     """
     INPUT:
         price_april = April futures settlement on the valuation date.
@@ -19,6 +19,7 @@ def calculate_collar_strike(price_april, price_may, smiles, date, contracts, fut
         n_paths = number of simulated paths; default is 100000.
         correlation = correlation between futures shocks; default is 0.8.
         seed = random seed for repeatable results; default is 42.
+        antithetic = use paired opposite shocks within the total n_paths.
 
     OUTPUT:
         collar_strike = put strike that matches the simulated call value.
@@ -31,8 +32,8 @@ def calculate_collar_strike(price_april, price_may, smiles, date, contracts, fut
 
     uses_april = future["future_ticker"].eq(contracts[0]).to_numpy()
     forward_avg = np.where(uses_april, price_april, price_may).mean()
-    rng = np.random.default_rng(seed)
-    shocks = rng.standard_normal((n_paths, len(time_steps), 2))
+    brownians = prepare_brownians(time_steps, n_paths, correlation, seed,
+                                 antithetic=antithetic)
 
     def simulate_average(basket_strike):
         vol_april, vol_may = select_vols(
@@ -48,7 +49,7 @@ def calculate_collar_strike(price_april, price_may, smiles, date, contracts, fut
             time_steps=time_steps,
             n_paths=n_paths,
             correlation=correlation,
-            shocks=shocks,
+            brownians=brownians,
         )
 
         return np.where(uses_april, paths_april, paths_may).mean(axis=1)
