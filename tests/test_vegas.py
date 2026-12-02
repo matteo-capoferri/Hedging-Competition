@@ -35,6 +35,7 @@ class VegaTests(unittest.TestCase):
         day = pd.Timestamp("2021-02-25")
         observed, _, _ = build_calendar(day, contracts)
         rows = {(row.date, row.future_ticker): 60.0 for row in observed.itertuples()}
+        rows[(day, "COK21")] = 60.0
         spot = pd.DataFrame({"settlement": list(rows.values())},
                             index=pd.MultiIndex.from_tuples(list(rows)))
         smiles = {"COK21": {day: {"K": [20, 100], "IV": [0.3, 0.3]}}}

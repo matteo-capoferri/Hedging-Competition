@@ -15,10 +15,10 @@ from preprocessing.sofr import prepare_sofr
 
 
 class LabConfigTests(unittest.TestCase):
-    def test_annex_b_fixings_and_roll(self):
+    def test_only_final_fixing_uses_second_future(self):
         for config, first, roll, last, count in [
-            (TRAIN, "2021-02-01", "2021-02-25", "2021-02-26", 20),
-            (TEST, "2022-10-03", "2022-10-28", "2022-10-31", 21),
+            (TRAIN, "2021-02-01", "2021-02-26", "2021-02-26", 20),
+            (TEST, "2022-10-03", "2022-10-31", "2022-10-31", 21),
         ]:
             schedule = fixing_schedule(config)
             expected = pd.bdate_range(first, last)
@@ -26,6 +26,7 @@ class LabConfigTests(unittest.TestCase):
             self.assertEqual(schedule.date.tolist(), list(expected))
             self.assertEqual(schedule.future_ticker.tolist(), [
                 config.contracts[int(day >= pd.Timestamp(roll))] for day in expected])
+            self.assertEqual(schedule.future_ticker.eq(config.contracts[1]).sum(), 1)
             observed, future, steps = build_calendar(pd.Timestamp(last), config.contracts, schedule)
             self.assertEqual(len(observed), count)
             self.assertTrue(future.empty)

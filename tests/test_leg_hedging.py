@@ -41,7 +41,7 @@ class LegHedgingTests(unittest.TestCase):
         self.assertAlmostEqual(sum(leg["value"] for leg in legs.values()), value)
         np.testing.assert_allclose(legs["put"]["deltas"]+legs["call"]["deltas"], deltas)
         np.testing.assert_allclose(legs["put"]["vegas"]+legs["call"]["vegas"], vegas)
-        self.assertAlmostEqual(legs["put"]["strike"], 60*50/60.4)
+        self.assertAlmostEqual(legs["put"]["strike"], 60*50/60.2)
 
     def test_both_option_deltas_and_failed_close_are_included(self):
         dates = pd.date_range("2020-01-06", periods=2)

@@ -11,21 +11,20 @@ def ice_sessions(start, end):
 
 
 def fixing_schedule(config):
-    """Annex B. Both specified months have a Brent session on every weekday.
+    """Use the front future for all fixings except the final one.
 
-    Checked against the supplied ICE histories (COJ21 and COZ22 sheets).
+    Sessions checked against supplied ICE histories (COJ21 and COZ22 sheets).
     Brent LTD: ICE product 219; October confirmed by TempTradingHours2022, p. 6.
     """
     if config.averaging_month not in (TRAIN.averaging_month, TEST.averaging_month):
         raise ValueError(f"Unverified ICE fixing month: {config.averaging_month}")
     month = pd.Period(config.averaging_month, freq="M")
     dates = ice_sessions(month.start_time, month.end_time)
-    before_expiry = dates[dates < config.front_expiry]
-    if config.front_expiry not in dates or len(before_expiry) < 2:
-        raise ValueError("Front expiry must be an ICE session with two preceding fixings")
+    if config.front_expiry not in dates or (dates[:-1] >= config.front_expiry).any():
+        raise ValueError("Front future must remain unexpired through all preceding fixings")
     first, second = config.contracts
     return pd.DataFrame({"date": dates, "future_ticker":
-                         np.where(dates <= before_expiry[-2], first, second)})
+                         np.where(dates < dates[-1], first, second)})
 
 
 def build_calendar(valuation_date, contracts, schedule=None):

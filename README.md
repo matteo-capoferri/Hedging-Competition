@@ -47,10 +47,11 @@ vengono accorpate. Bid o ask discordanti per la stessa data diventano mancanti;
 un'operazione che richiede quel prezzo viene saltata, mantenendo la posizione precedente.
 
 `main.py` chiama in sequenza la preparazione dei dati, il calendario,
-gli smile, la simulazione e il calcolo del collar. Il calendario applica Annex B alle sedute Brent verificate
-nei fogli COJ21 e COZ22. Il primo fixing sul secondo future è il 25/02/2021
-nel training e il 28/10/2022 nel test. Gli ultimi fixing sono il 26/02/2021 e
-il 31/10/2022. Fonti ICE: [specifiche del Brent](https://www.ice.com/products/219/Brent-Crude-Oil-Futures)
+gli smile, la simulazione e il calcolo del collar. Il calendario usa le sedute Brent verificate
+nei fogli COJ21 e COZ22. Il primo future copre tutti i fixing tranne l'ultimo:
+nel training COJ21 copre 19 fixing e COK21 solo il 26/02/2021;
+nel test COZ22 copre 20 fixing e COF23 solo il 31/10/2022.
+Fonti ICE per le sedute e scadenze: [specifiche del Brent](https://www.ice.com/products/219/Brent-Crude-Oil-Futures)
 e [avviso di ottobre 2022, p. 6](https://www.ice.com/publicdocs/futures/TempTradingHours2022.pdf).
 La correlazione è ristimata con i dati disponibili a ogni seduta.
 
