@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pandas as pd
 
@@ -7,17 +7,26 @@ from config import TRAIN
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
 
 
+@dataclass
+class MarketData:
+    calibration_quotes: pd.DataFrame
+    trading_quotes: pd.DataFrame
+    marking_quotes: pd.DataFrame
+    spot: pd.DataFrame
+
+
 def prepare_market_data(data_dir, emission_date, contracts, all_options=False):
     """Original training interface used by notebooks."""
     config = replace(TRAIN.with_data_dir(data_dir), emission_date=emission_date, contracts=contracts)
-    quotes, spot, _ = load_market_data(config)
+    market = load_market_data(config)
+    quotes, spot = market.calibration_quotes, market.spot
     if not all_options:
         quotes = quotes.loc[quotes.actual_underlying_ticker.isin(contracts)]
     return quotes, spot
 
 
 def load_market_data(config):
-    """Return filtered quotes, futures indexed by date/ticker and raw option marks."""
+    """Return separate calibration, trading and marking quotes plus futures."""
     quotes = pd.read_parquet(
         config.parquet,
         columns=["date", "option_ticker", "expiration", "actual_underlying_ticker", "strike", "option_type",
@@ -34,7 +43,15 @@ def load_market_data(config):
     spot = settlement_for(spot)
     spot = spot.set_index(["date", "future_ticker"])
 
-    return filter_smile_quotes(filter_option_quotes(quotes)), spot, quotes
+    trading_quotes = filter_option_quotes(quotes)
+    calibration_quotes = filter_smile_quotes(trading_quotes)
+    # Trading requires valid contract metadata, but not an invertible settlement.
+    valid_contract = (trading_quotes.expiration.notna()
+                      & trading_quotes.actual_underlying_ticker.notna()
+                      & trading_quotes.option_type.isin(["Call", "Put"])
+                      & (trading_quotes.strike > 0) & (trading_quotes.strike < float("inf")))
+    trading_quotes = trading_quotes.loc[valid_contract].copy()
+    return MarketData(calibration_quotes, trading_quotes, quotes.copy(), spot)
 
 
 def load_futures(excel, quotes, contracts):

@@ -6,8 +6,7 @@ import pandas as pd
 from models.estimate_rho import estimate_rho
 from models.black76 import implied_volatility, black_greeks
 from preprocessing.sofr import discount_factor
-from sensitivities.collar_vegas import collar_vegas
-from sensitivities.price_and_deltas import price_and_deltas
+from sensitivities.price_deltas_vegas import price_deltas_vegas
 
 
 def prepare_day(today, pricing_arguments, spot, quotes, sofr, payment_date):
@@ -42,10 +41,7 @@ def evaluate_collar(today, method, today_args, spot, smiles):
     OUTPUT:
         value, deltas, vegas = collar value and April/May sensitivities per barrel.
     """
-    collar_value, delta_april, delta_may = price_and_deltas(
-        today, method, today_args, spot, smiles
-    )
-    vega_april, vega_may = collar_vegas(
+    collar_value, delta_april, delta_may, vega_april, vega_may = price_deltas_vegas(
         today, method, today_args, spot, smiles
     )
 

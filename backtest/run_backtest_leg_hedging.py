@@ -14,14 +14,18 @@ from sensitivities.collar_leg_sensitivities import collar_leg_sensitivities
 
 
 def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=None,
-                            payment_date=None, barrels=1_000_000, lot_size=1_000, market_quotes=None):
+                            payment_date=None, barrels=1_000_000, lot_size=1_000, market_quotes=None,
+                            calibration_quotes=None, marking_quotes=None):
     """
     INPUT:
         dates, arguments = ordered trading dates and fixed collar pricing settings.
-        spot, smiles, quotes = the same market data as the original backtest.
+        spot, smiles = futures history and calibrated smiles.
+        quotes = trading quotes for selection and executable bid/ask.
+        calibration_quotes = quotes suitable for IVs and volatility beta estimation.
+        marking_quotes = unfiltered quotes for marks and closing existing positions.
         sofr, payment_date = optional funding data and collar payment date.
         barrels, lot_size = collar notional and barrels per traded contract.
-        market_quotes = unfiltered current quotes for marking/closing all options.
+        market_quotes = legacy alias for marking_quotes.
             Missing settlements are modelled and simulate cash settlement and funding.
     OUTPUT:
         result = daily P&L, costs and actual holdings for put, call and May hedge.
@@ -43,13 +47,19 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
     quantity = dict.fromkeys(names, 0)
     futures = dict.fromkeys(contracts, 0)
     last_prices, last_weights = {}, {}
-    histories = {ticker: rows.sort_values("date") for ticker, rows in quotes.groupby("option_ticker")}
-    market_quotes = quotes if market_quotes is None else market_quotes
+    calibration_quotes = quotes if calibration_quotes is None else calibration_quotes
+    if marking_quotes is not None and market_quotes is not None:
+        raise ValueError("Provide marking_quotes or the legacy market_quotes, not both")
+    if marking_quotes is None:
+        marking_quotes = quotes if market_quotes is None else market_quotes
+    histories = {ticker: rows.sort_values("date")
+                 for ticker, rows in marking_quotes.groupby("option_ticker")}
     cash, previous_value = 0., 0.
     records = []
     for today in dates:
         # 1. Today's market and yesterday's positions.
         daily, settings, growth = prepare_day(today, arguments, spot, quotes, sofr, payment_date)
+        daily_calibration = calibration_quotes.loc[calibration_quotes.date == today]
         old_held, old_qty, old_futures = held.copy(), quantity.copy(), futures.copy()
         old_cash = cash
         report = {}
@@ -88,8 +98,8 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             if option is None:
                 break
             underlying = option.actual_underlying_ticker
-            may_beta, _ = estimate_iv_beta(today, contracts[1], underlying, quotes)
-            weights = estimate_delta_beta(today, underlying, contracts, spot, quotes)
+            may_beta, _ = estimate_iv_beta(today, contracts[1], underlying, calibration_quotes)
+            weights = estimate_delta_beta(today, underlying, contracts, spot, marking_quotes)
             if may_beta is not None and weights is not None:
                 last_weights[underlying] = weights
                 break
@@ -99,13 +109,13 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         # Current settlement or explicit same-day model mark; never a frozen price.
         tickers = set(ticker for ticker in held.values() if ticker is not None)
         tickers.update(option.option_ticker for option in chosen.values() if option is not None)
-        daily_market = market_quotes.loc[market_quotes.date == today]
+        daily_market = marking_quotes.loc[marking_quotes.date == today]
         marks, greeks, iv_dates = {}, {}, {}
         for ticker in tickers:
             # History supplies contract metadata only; never executable prices.
             metadata = histories[ticker].loc[histories[ticker].date <= today].iloc[-1]
-            marks[ticker], greek_quote = mark_option(today, metadata, daily, daily_market, spot)
-            greeks[ticker] = evaluate_option(today, greek_quote, spot, quotes)
+            marks[ticker], greek_quote = mark_option(today, metadata, daily_calibration, daily_market, spot)
+            greeks[ticker] = evaluate_option(today, greek_quote, spot, marking_quotes)
             iv_dates[ticker] = marks[ticker]['iv_date']
 
         # 4. Close a changed ticker first; failed closes keep the old hedge.
@@ -133,7 +143,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
                 report[f"{name}_status"] = "stale_quote"
                 continue
             quantity[name], cost = rebalance_option(quantity[name], target_vegas[name], greeks[ticker][1],
-                option.option_bid, option.option_ask, option.settlement_price,
+                option.option_bid, option.option_ask, marks[ticker].settlement_price,
                 beta=may_beta if name == "may" else 1., barrels=barrels, lot_size=lot_size,
                 tolerance=arguments.get("option_rebalance_tolerance", 0.0))
             option_cost += cost
@@ -146,7 +156,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             if ticker is None:
                 continue
             underlying = marks[ticker].actual_underlying_ticker
-            weights = estimate_delta_beta(today, underlying, contracts, spot, quotes)
+            weights = estimate_delta_beta(today, underlying, contracts, spot, marking_quotes)
             if weights is None:
                 warnings.warn(f"{underlying}: keeping previous delta weights on {today:%Y-%m-%d}", RuntimeWarning)
                 weights = last_weights[underlying]

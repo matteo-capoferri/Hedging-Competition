@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import PchipInterpolator
 
-from sensitivities.price_and_deltas import price_and_deltas
-from models.simulate_paths import simulate_paths
+from sensitivities.price_deltas_vegas import price_deltas_vegas
+from models.simulate_paths import prepare_brownians, simulate_paths
 from preprocessing.build_calendar import build_calendar
 from pricing.select_vols import select_vols
 from pricing.price_collar import price_collar
@@ -55,8 +55,8 @@ class SensTests(unittest.TestCase):
         expected = [(price(60.006, 64) - price(59.994, 64)) / 0.012,
                     (price(60, 64.0064) - price(60, 63.9936)) / 0.0128]
         with patch("pricing.simulate_leg.simulate_paths", wraps=simulate_paths) as simulator:
-            value, april, may = price_and_deltas(self.day, "MonteCarlo", self.args, self.spot, self.smiles)
-        self.assertEqual(simulator.call_count, 10)
+            value, april, may, _, _ = price_deltas_vegas(self.day, "MonteCarlo", self.args, self.spot, self.smiles)
+        self.assertEqual(simulator.call_count, 14)
         cached = simulator.call_args_list[0].kwargs["brownians"]
         self.assertTrue(all(call.kwargs["brownians"] is cached
                             for call in simulator.call_args_list))
@@ -66,7 +66,19 @@ class SensTests(unittest.TestCase):
 
     def test_unsupported_cases_are_explicit(self):
         with self.assertRaises(NotImplementedError):
-            price_and_deltas(self.day, "MomentMatching", self.args, self.spot, self.smiles)
+            price_deltas_vegas(self.day, "MomentMatching", self.args, self.spot, self.smiles)
+
+    def test_single_preparation_with_random_seed_for_all_greeks(self):
+        with patch("sensitivities.price_deltas_vegas.prepare_brownians",
+                   wraps=prepare_brownians) as prepare, patch(
+                       "pricing.simulate_leg.simulate_paths", wraps=simulate_paths) as simulator:
+            result = price_deltas_vegas(self.day, "MonteCarlo", dict(self.args, seed=None),
+                                      self.spot, self.smiles)
+        self.assertTrue(np.isfinite(result).all())
+        self.assertEqual(prepare.call_count, 1)
+        cached = simulator.call_args_list[0].kwargs["brownians"]
+        self.assertTrue(all(call.kwargs["brownians"] is cached
+                            for call in simulator.call_args_list))
 
     def test_fixings_roll_and_fully_fixed(self):
         for day in ["2021-02-01", "2021-02-15", "2021-02-24", "2021-02-25", "2021-02-26"]:
@@ -82,13 +94,13 @@ class SensTests(unittest.TestCase):
                 spot = pd.DataFrame({"settlement": list(rows.values())},
                                     index=pd.MultiIndex.from_tuples(list(rows)))
                 args = dict(self.args, Kp=100.0, Kc=120.0)
-                actual = price_and_deltas(today, "MonteCarlo", args, spot, smiles)
+                actual = price_deltas_vegas(today, "MonteCarlo", args, spot, smiles)
                 expected = [-0.97 * future["future_ticker"].eq(c).sum() / 20
                             for c in self.contracts]
-                np.testing.assert_allclose(actual, [0.97 * (100 - 60), *expected], atol=1e-10)
+                np.testing.assert_allclose(actual[:3], [0.97 * (100 - 60), *expected], atol=1e-10)
                 # Non-positive effective strikes: zero put and linear call.
-                actual = price_and_deltas(today, "MonteCarlo", dict(args, Kp=0, Kc=1), spot, smiles)
-                np.testing.assert_allclose(actual, [-0.97 * (60 - 1), *expected], atol=1e-10)
+                actual = price_deltas_vegas(today, "MonteCarlo", dict(args, Kp=0, Kc=1), spot, smiles)
+                np.testing.assert_allclose(actual[:3], [-0.97 * (60 - 1), *expected], atol=1e-10)
 
     def test_price_collar_separate_legs_and_observed_fixings(self):
         value = price_collar([50], np.array([[40.0], [60.0]]), 55, 60, 0.9,

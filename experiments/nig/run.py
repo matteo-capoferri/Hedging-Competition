@@ -29,7 +29,7 @@ def main(config, settings):
     print('Dati caricati; backtest GBM di riferimento', flush=True)
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'gbm.csv')
-    hedge = NIGHedge(args[-1], settings)
+    hedge = NIGHedge(kwargs['calibration_quotes'], settings)
     result = run_with_nig(hedge, *args, **kwargs)
     result.to_csv(output/'nig.csv')
     diagnostics = pd.DataFrame(hedge.records).set_index('date')

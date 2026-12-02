@@ -4,7 +4,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from sensitivities.price_and_deltas import price_and_deltas
+from sensitivities.price_deltas_vegas import price_deltas_vegas
 from preprocessing.build_calendar import build_calendar
 from pricing.make_collar_pricer_mm import make_collar_pricer_mm
 from models.black76 import black_76
@@ -39,7 +39,7 @@ class MomentMatchingTests(unittest.TestCase):
             for put, call in [(100, 120), (0, 1)]:
                 args = dict(Kp=put, Kc=call, DF=0.97, contracts=contracts, correlation=0.8)
                 with patch("numpy.random.default_rng", side_effect=AssertionError("No simulation")):
-                    result = price_and_deltas(today, "mm", args, spot, smiles)
+                    result = price_deltas_vegas(today, "mm", args, spot, smiles)
                 value = 0.97 * (max(put - 60, 0) - max(60 - call, 0))
                 deltas = [-0.97 * future["future_ticker"].eq(c).sum() / 20 for c in contracts]
-                np.testing.assert_allclose(result, [value, *deltas], atol=1e-9)
+                np.testing.assert_allclose(result[:3], [value, *deltas], atol=1e-9)

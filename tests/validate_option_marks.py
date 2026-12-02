@@ -71,8 +71,9 @@ if __name__ == '__main__':
     backtest = pd.read_csv(args.backtest, parse_dates=['date'])
     ticker_columns = [c for c in backtest if c.startswith('held_') and c.endswith('_ticker')]
     tickers = set(backtest[ticker_columns].stack().dropna())
-    quotes, spot, raw = load_market_data(selected_config(args))
-    result = validate_option_marks(quotes, raw, spot, tickers, backtest.date)
+    market = load_market_data(selected_config(args))
+    result = validate_option_marks(market.calibration_quotes, market.marking_quotes,
+                                   market.spot, tickers, backtest.date)
     result.to_csv(args.backtest.parent / 'mark_validation.csv', index=False)
     summary = validation_summary(result)
     (args.backtest.parent / 'mark_validation_summary.json').write_text(

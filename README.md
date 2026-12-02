@@ -39,10 +39,22 @@ Le due funzioni sono in `preprocessing/options.py`.
 - `filter_smile_quotes` verifica tipo di opzione, strike, prezzo del future e
   limiti del settlement usato per il calcolo della volatilità implicita.
 
-`load_market_data` restituisce tre DataFrame. `quotes` contiene le opzioni
-su tutte le date disponibili che passano entrambi i filtri. `spot` contiene lo
-storico dei due futures selezionati (primo da Excel, secondo da Parquet), con le colonne
-`date`, `future_ticker`, `settlement`, `bid` e `ask`. Il terzo DataFrame conserva le quote grezze per esecuzione e mark. Le osservazioni futures identiche
+`load_market_data` restituisce un oggetto `MarketData` con quattro campi:
+
+- `calibration_quotes`: entrambi i filtri esistenti, per smile e beta di volatilita'.
+- `trading_quotes`: filtro di liquidita' e metadati validi, senza richiedere
+  che il settlement sia invertibile in IV. Usato per selezione e bid/ask di apertura.
+- `marking_quotes`: quote originali per settlement, metadati delle posizioni
+  e bid/ask di chiusura. I prezzi teorici non diventano prezzi eseguibili.
+- `spot`: storico dei due futures selezionati (primo da Excel, secondo da Parquet),
+  indicizzato per data e ticker, con settlement, bid e ask.
+
+Le soglie di liquidita', la costruzione degli smile e le regole di selezione
+degli strumenti restano invariate. Le greche di una candidata fuori dal campione
+di calibrazione usano il fallback corrente sullo stesso future e scadenza;
+se questo e' insufficiente, resta l'errore esplicito esistente.
+`prepare_market_data` mantiene l'interfaccia dei notebook (calibrazione, spot).
+Le osservazioni futures identiche
 vengono accorpate. Bid o ask discordanti per la stessa data diventano mancanti;
 un'operazione che richiede quel prezzo viene saltata, mantenendo la posizione precedente.
 
@@ -75,6 +87,13 @@ Per verificare pricing, sensibilita', filtri e contabilità su dati sintetici, u
 `python -m unittest discover -s tests -v` con l'interprete dell'ambiente.
 
 ## Confronto Monte Carlo e moment matching
+
+`price_deltas_vegas` calcola insieme prezzo, delta e vega e restituisce
+`(value, delta_april, delta_may, vega_april, vega_may)`, tutti per barile.
+Sostituisce anche la precedente funzione `collar_vegas`: calendario, fixing,
+input di mercato e valore base vengono preparati una sola volta.
+Il parametro `bump=0.0001` controlla lo spostamento parallelo dello smile
+per i vega, espressi per unita' di volatilita' decimale.
 
 Il Monte Carlo usa di default variabili antitetiche: `n_paths` comprende sia
 gli scenari originali sia quelli con shock opposti. Con un numero dispari,

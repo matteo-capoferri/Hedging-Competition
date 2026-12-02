@@ -28,7 +28,8 @@ def load_market(config, *, compare_mc=False):
     schedule = fixing_schedule(config)
     _, future, steps = build_calendar(issue, contracts, schedule)
     last = schedule.date.iloc[-1]
-    quotes, spot, raw = load_market_data(config)
+    market = load_market_data(config)
+    spot = market.spot
     dates = ice_sessions(issue, last)
     required = pd.MultiIndex.from_product([dates, contracts])
     prices = spot.settlement.reindex(required)
@@ -37,9 +38,11 @@ def load_market(config, *, compare_mc=False):
         raise ValueError(f"Missing or invalid futures settlement: {invalid[0]}")
     sofr = prepare_sofr(config.sofr, dates)
 
-    quotes = quotes.loc[quotes.date <= last]
-    raw = raw.loc[raw.date <= last]
-    smiles = extract_smile(quotes.loc[quotes.actual_underlying_ticker.isin(contracts)])
+    calibration_quotes = market.calibration_quotes.loc[market.calibration_quotes.date <= last]
+    trading_quotes = market.trading_quotes.loc[market.trading_quotes.date <= last]
+    marking_quotes = market.marking_quotes.loc[market.marking_quotes.date <= last]
+    smiles = extract_smile(calibration_quotes.loc[
+        calibration_quotes.actual_underlying_ticker.isin(contracts)])
     for ticker in contracts:
         if issue not in smiles.get(ticker, {}):
             raise ValueError(f"Missing initial smile for {ticker} on {issue.date()}")
@@ -52,8 +55,9 @@ def load_market(config, *, compare_mc=False):
         print(f"Kput MC: {mc:.12f} | Kput MM: {strike:.12f}")
 
     settings = dict(Kp=strike, Kc=config.call_strike, contracts=contracts, schedule=schedule)
-    return (dates, settings, spot, smiles, quotes), dict(
-        sofr=sofr, payment_date=last, market_quotes=raw,
+    return (dates, settings, spot, smiles, trading_quotes), dict(
+        sofr=sofr, payment_date=last, marking_quotes=marking_quotes,
+        calibration_quotes=calibration_quotes,
         barrels=config.notional, lot_size=config.lot_size)
 
 

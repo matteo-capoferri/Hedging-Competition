@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from models.estimate_rho import estimate_rho
+from models.simulate_paths import prepare_brownians
 from preprocessing.build_calendar import build_calendar
 from preprocessing.market_inputs import market_inputs
 from preprocessing.read_fixings import read_fixings
@@ -11,17 +12,22 @@ from pricing.make_collar_pricer_mm import make_collar_pricer_mm
 from pricing.price_collar import price_collar
 
 
-def price_and_deltas(today, method, pricing_arguments, spot, smiles):
-    """Restituisce il valore del collar per barile e i delta di aprile e maggio.
+def price_deltas_vegas(today, method, pricing_arguments, spot, smiles, bump=0.0001):
+    """Return (value, delta_april, delta_may, vega_april, vega_may) per barrel.
 
     pricing_arguments richiede Kp, Kc, DF e contracts; gli altri parametri
     hanno i default indicati sotto. La valutazione avviene dopo il fixing
     di oggi. Strike, fixing osservati e DF restano fissi nei bump; le IV
     cambiano secondo sticky moneyness, usando lo strike residuo equivalente.
     method: "MonteCarlo" or "mm"; both use the same central-difference deltas.
+    Vegas use a parallel IV increase of bump (default one basis point), one
+    smile at a time, and are quoted per unit decimal volatility. Base price,
+    deltas and vegas share market inputs and, for MC, the same brownians.
     """
     if method not in ("MonteCarlo", "mm"):
         raise NotImplementedError("Choose MonteCarlo or mm")
+    if not np.isfinite(bump) or bump <= 0:
+        raise ValueError("The volatility bump must be positive and finite")
 
     today = pd.Timestamp(today)
     contracts = pricing_arguments["contracts"]
@@ -38,7 +44,7 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
         value = price_collar(
             observed_prices, np.empty((1, 0)), put_strike, call_strike, discount_factor
         )
-        return value, 0.0, 0.0
+        return value, 0.0, 0.0, 0.0, 0.0
 
     april, may = contracts
     uses_april = future["future_ticker"].eq(april).to_numpy()
@@ -54,8 +60,15 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
         pricing_arguments = dict(pricing_arguments, correlation=rho)
 
     make_pricer = make_collar_pricer_mm if method == "mm" else make_collar_pricer
+    simulation = {}
+    if method == "MonteCarlo":
+        simulation["brownians"] = prepare_brownians(
+            time_steps, pricing_arguments.get("n_paths", 100_000),
+            pricing_arguments["correlation"], pricing_arguments.get("seed", 42),
+            antithetic=pricing_arguments.get("antithetic", True))
     collar_value = make_pricer(
-        observed_prices, uses_april, time_steps, april_market, may_market, pricing_arguments
+        observed_prices, uses_april, time_steps, april_market, may_market, pricing_arguments,
+        **simulation,
     )
 
     delta_april, delta_may = 0.0, 0.0
@@ -65,6 +78,18 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
         delta_may = central_delta(lambda price: collar_value(price_april, price), price_may, eps)
 
     value = collar_value(price_april, price_may)
-    return value, delta_april, delta_may
+    vegas = [0.0, 0.0]
+    for index, active in enumerate((has_april_fixings, has_may_fixings)):
+        if not active:
+            continue
+        markets = [april_market, may_market]
+        price, smile = markets[index]
+        markets[index] = (price, {"K": smile["K"], "IV": np.asarray(smile["IV"]) + bump})
+        shifted_pricer = make_pricer(
+            observed_prices, uses_april, time_steps, markets[0], markets[1],
+            pricing_arguments, **simulation,
+        )
+        vegas[index] = (shifted_pricer(price_april, price_may) - value) / bump
+    return value, delta_april, delta_may, *vegas
 
 
