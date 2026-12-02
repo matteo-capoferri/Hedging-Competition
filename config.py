@@ -5,6 +5,8 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parent
+OPTION_STRIKE_BAND = 0.10
+OPTION_MIN_DAYS = 5  # Calendar days, for both opening and retaining an option.
 TRAIN_QUOTES = "unpivoted_bid_offer_train_clean.parquet"
 WORKBOOK = "COJ21_COZ22_historical_series.xlsx"
 DATA_DIR = ROOT if (ROOT / WORKBOOK).is_file() or (ROOT / TRAIN_QUOTES).is_file() else ROOT.parent

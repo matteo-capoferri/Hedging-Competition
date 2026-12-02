@@ -2,6 +2,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from config import OPTION_MIN_DAYS, OPTION_STRIKE_BAND
 
 from models.estimate_rho import estimate_rho
 from models.black76 import implied_volatility, black_greeks
@@ -48,7 +49,8 @@ def evaluate_collar(today, method, today_args, spot, smiles):
     return collar_value, (delta_april, delta_may), (vega_april, vega_may)
 
 
-def select_option(today, contract, quotes, previous=None, excluded=()):
+def select_option(today, contract, quotes, previous=None, excluded=(), *,
+                  option_type=None, target_moneyness=1.0):
     """
     INPUT:
         today = current market date.
@@ -56,20 +58,26 @@ def select_option(today, contract, quotes, previous=None, excluded=()):
         quotes = filtered option quotes with ticker and expiration.
         previous = previously selected row, or None.
         excluded = underlying tickers excluded from today's candidates, not history.
+        option_type = optional Put/Call restriction, including proxy candidates.
+        target_moneyness = equivalent strike / target future; transferred to proxies.
     OUTPUT:
         option = selected row, or None if no suitable option exists.
             date remains the original quote date when carrying prices forward.
 
-    Keep the option while at least 15 days remain and 0.95 <= strike / future <= 1.05.
-    New selections require 30 days; rank by ATM distance, then bid-ask spread.
+    Open/retain with at least OPTION_MIN_DAYS calendar days and within
+    OPTION_STRIKE_BAND of the equivalent strike; rank by target distance, then spread.
     Try the requested future first, then positive correlations in descending order.
     Correlations use up to 60 recent sessions and at least 20 common log returns.
     """
     daily = quotes.loc[(quotes["date"] == today)
                        & ~quotes["actual_underlying_ticker"].isin(excluded)]
+    if option_type is not None:
+        daily = daily.loc[daily.option_type == option_type]
+        if previous is not None and previous.option_type != option_type:
+            previous = None
     if previous is not None and previous["actual_underlying_ticker"] in excluded:
         previous = None
-    if previous is not None and (previous["expiration"] - today).days >= 15:
+    if previous is not None and (previous["expiration"] - today).days >= OPTION_MIN_DAYS:
         current = daily.loc[daily["option_ticker"] == previous["option_ticker"]]
         alternatives = daily.loc[
             (daily["actual_underlying_ticker"] == previous["actual_underlying_ticker"])
@@ -78,15 +86,15 @@ def select_option(today, contract, quotes, previous=None, excluded=()):
         still_atm = True
         if not alternatives.empty:
             future_price = alternatives["underlying_settlement"].iloc[0]
-            moneyness = previous["strike"] / future_price
-            still_atm = 0.95 <= moneyness <= 1.05
+            moneyness = previous["strike"] / (future_price * target_moneyness)
+            still_atm = 1 - OPTION_STRIKE_BAND <= moneyness <= 1 + OPTION_STRIKE_BAND
         if still_atm:
             if not current.empty:
                 return current.iloc[0].copy()
             warnings.warn(
                 f"{previous['option_ticker']} on {today:%Y-%m-%d}: using filtered quote "
                 f"from {previous['date']:%Y-%m-%d}; no current eligible quote. "
-                "ATM status cannot be verified when no same-expiry quotes are available.",
+                "Strike band cannot be verified when no same-expiry quotes are available.",
                 RuntimeWarning, stacklevel=2,
             )
             return previous.copy()
@@ -95,10 +103,12 @@ def select_option(today, contract, quotes, previous=None, excluded=()):
     for underlying in underlying_order:
         candidates = daily.loc[
             (daily["actual_underlying_ticker"] == underlying)
-            & ((daily["expiration"] - today).dt.days >= 30)
+            & ((daily["expiration"] - today).dt.days >= OPTION_MIN_DAYS)
+            & (daily["strike"] / (daily["underlying_settlement"] * target_moneyness)).between(
+                1 - OPTION_STRIKE_BAND, 1 + OPTION_STRIKE_BAND)
         ].copy()
         if not candidates.empty:
-            candidates["distance"] = abs(candidates["strike"] - candidates["underlying_settlement"])
+            candidates["distance"] = abs(candidates["strike"] - candidates["underlying_settlement"] * target_moneyness)
             candidates["spread"] = candidates["option_ask"] - candidates["option_bid"]
             return candidates.sort_values(["distance", "spread", "option_ticker"]).iloc[0].copy()
 

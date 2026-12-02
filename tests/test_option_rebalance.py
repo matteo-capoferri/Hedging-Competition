@@ -79,7 +79,7 @@ class OptionRebalanceTests(unittest.TestCase):
                             index=pd.MultiIndex.from_product([dates, ["A", "B"]]))
         # La gamba May esercita selezione, sostituzione e proxy della strategia attiva.
         legs = [dict(put=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None),
-                     call=dict(value=0., deltas=np.zeros(2), vegas=np.array([0., v]), strike=None))
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.array([0., v]), strike=None, strike_may=60.))
                 for v in (-2., -3., -3.)]
         with patch("backtest.run_backtest_leg_hedging.select_option", side_effect=selections), \
              patch("backtest.run_backtest_leg_hedging.estimate_delta_beta", side_effect=lambda day, underlying, contracts, spot, quotes:
@@ -97,8 +97,8 @@ class OptionRebalanceTests(unittest.TestCase):
 
     def test_same_ticker_adjusts_and_new_ticker_closes_then_opens(self):
         result = self.run_case()
-        self.assertEqual(result.held_may_quantity.tolist(), [200, 300, 300])
-        self.assertEqual(result.held_may_ticker.tolist(), ["old", "old", "new"])
+        self.assertEqual(result.held_may_call_quantity.tolist(), [200, 300, 300])
+        self.assertEqual(result.held_may_call_ticker.tolist(), ["old", "old", "new"])
         for actual, expected in zip(result.option_execution_pnl, [-20000, -10000, -60000]):
             self.assertAlmostEqual(actual, expected)
         for actual, expected in zip(result.cash, [-20000, -30000, -90000]):
@@ -109,8 +109,8 @@ class OptionRebalanceTests(unittest.TestCase):
 
     def test_failed_close_does_not_open_replacement(self):
         result = self.run_case(missing_close=True)
-        self.assertEqual(result.iloc[-1].held_may_ticker, "old")
-        self.assertEqual(result.iloc[-1].held_may_quantity, 300)
+        self.assertEqual(result.iloc[-1].held_may_call_ticker, "old")
+        self.assertEqual(result.iloc[-1].held_may_call_quantity, 300)
         self.assertEqual(result.iloc[-1].option_execution_pnl, 0)
         self.assertEqual(result.iloc[-1].position_may, -150)  # Old delta, not replacement delta.
 
@@ -132,12 +132,12 @@ class OptionRebalanceTests(unittest.TestCase):
         expected = 300 * 1000 * (black_76(60., 60., 88/365, .3, 'Call') - 5.)
         self.assertAlmostEqual(result.options_pnl.iloc[2], expected, places=5)
         self.assertEqual(result.model_option_marks.tolist(), [0, 0, 1])
-        self.assertEqual(result.held_may_mark_source.iloc[-1], 'model')
+        self.assertEqual(result.held_may_call_mark_source.iloc[-1], 'model')
 
     def test_proxy_opens_and_its_delta_is_hedged_on_its_own_future(self):
         result = self.run_case(proxy=True, iv_beta=2.)
-        self.assertEqual(result.iloc[-1].held_may_ticker, "new")
-        self.assertEqual(result.iloc[-1].held_may_quantity, 600)
+        self.assertEqual(result.iloc[-1].held_may_call_ticker, "new")
+        self.assertEqual(result.iloc[-1].held_may_call_quantity, 600)
         self.assertEqual(result.iloc[-1].position_may, 0)
         self.assertEqual(result.iloc[-1].position_april, -480)
         self.assertAlmostEqual(result.iloc[-1].option_execution_pnl, -90000)
@@ -145,7 +145,7 @@ class OptionRebalanceTests(unittest.TestCase):
 
     def test_third_underlying_delta_is_split_across_both_futures(self):
         result = self.run_case(proxy="C", iv_beta=2.)
-        self.assertEqual(result.iloc[-1].held_may_quantity, 600)
+        self.assertEqual(result.iloc[-1].held_may_call_quantity, 600)
         self.assertEqual(result.iloc[-1].position_april, -192)
         self.assertEqual(result.iloc[-1].position_may, -336)
         self.assertAlmostEqual(result.iloc[-1].option_execution_pnl, -90000)

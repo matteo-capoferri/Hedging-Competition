@@ -10,6 +10,36 @@ from sensitivities.collar_leg_sensitivities import collar_leg_sensitivities
 
 
 class LegHedgingTests(unittest.TestCase):
+    def test_four_hedges_even_when_may_net_vega_is_zero(self):
+        dates = pd.date_range("2021-01-04", periods=2)
+        spot = pd.DataFrame(dict(settlement=60., bid=60., ask=60.),
+                            index=pd.MultiIndex.from_product([dates, ("A", "B")]))
+        quotes = pd.DataFrame([
+            dict(date=day, option_ticker=contract+kind, actual_underlying_ticker=contract,
+                 expiration=pd.Timestamp("2021-04-01"), strike=strike, option_type=kind,
+                 time_to_expiry_days=87-i, underlying_settlement=60.,
+                 settlement_price=4.+i, option_bid=3.9+i, option_ask=4.1+i)
+            for i, day in enumerate(dates) for contract in ("A", "B")
+            for kind, strike in (("Put", 50.), ("Call", 70.))])
+        # A failed close on the second future must preserve only that leg.
+        quotes.loc[(quotes.date == dates[1]) & (quotes.option_ticker == "BPut"), "option_ask"] = np.nan
+        first = dict(put=dict(value=0., deltas=np.zeros(2), vegas=np.array([2., 3.]),
+                              strike=50., strike_may=50.),
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.array([-1., -3.]),
+                               strike=70., strike_may=70.))
+        second = {name: leg.copy() for name, leg in first.items()}
+        second["put"]["strike_may"] = None
+        with patch("backtest.run_backtest_leg_hedging.collar_leg_sensitivities", side_effect=[first, second]), \
+             patch("backtest.run_backtest_leg_hedging.evaluate_option",
+                   side_effect=lambda day, q, spot, quotes: (-.5 if q.option_type == "Put" else .5, 10.)):
+            result = run_backtest_leg_hedging(dates, dict(contracts=("A", "B"), DF=1.), spot, {}, quotes)
+        for name, expected in (("put", -200), ("call", 100), ("may_put", -300), ("may_call", 300)):
+            self.assertEqual(result[f"held_{name}_quantity"].tolist(), [expected, expected])
+        self.assertEqual(result.may_put_status.iloc[1], "missing_closing_quote")
+        self.assertEqual(result.position_may.tolist(), [-300, -300])
+        self.assertEqual(result.options_pnl.tolist(), [0., -100000.])
+        self.assertLess(result.accounting_error.abs().max(), 1e-6)
+
     def test_monte_carlo_legs_match_shared_pricing_and_greeks(self):
         day = pd.Timestamp("2021-01-15")
         contracts = ("COJ21", "COK21")
@@ -42,6 +72,7 @@ class LegHedgingTests(unittest.TestCase):
         np.testing.assert_allclose(legs["put"]["deltas"]+legs["call"]["deltas"], deltas)
         np.testing.assert_allclose(legs["put"]["vegas"]+legs["call"]["vegas"], vegas)
         self.assertAlmostEqual(legs["put"]["strike"], 60*50/60.2)
+        self.assertAlmostEqual(legs["put"]["strike_may"], 64*50/60.2)
 
     def test_both_option_deltas_and_failed_close_are_included(self):
         dates = pd.date_range("2020-01-06", periods=2)

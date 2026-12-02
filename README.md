@@ -88,6 +88,21 @@ Per verificare pricing, sensibilita', filtri e contabilità su dati sintetici, u
 
 ## Confronto Monte Carlo e moment matching
 
+Le soglie di selezione sono in `config.py`: `OPTION_STRIKE_BAND=0.10`
+e `OPTION_MIN_DAYS=5` (giorni di calendario), per apertura e mantenimento.
+Sul primo future la banda e' riferita allo strike equivalente della gamba;
+sul secondo e' riferita allo strike equivalente della rispettiva gamba;
+sui proxy si conserva la stessa moneyness rispetto al loro future.
+Sotto i 5 giorni si tenta la chiusura/sostituzione; una quotazione mancante
+puo' impedirla. Il settlement delle opzioni a scadenza resta da implementare.
+
+La copertura vega usa quattro posizioni indipendenti: `put` e `call` sul primo
+future, `may_put` e `may_call` sul secondo (con fallback ai proxy).
+Le due gambe del secondo future hanno strike equivalenti, selezione, beta e
+quantita' separati: non viene piu' coperto soltanto il loro vega netto.
+Il report usa `held_may_put_*` e `held_may_call_*` al posto di `held_may_*`.
+La copertura futures include il delta di tutte le posizioni effettivamente detenute.
+
 `price_deltas_vegas` calcola insieme prezzo, delta e vega e restituisce
 `(value, delta_april, delta_may, vega_april, vega_may)`, tutti per barile.
 Sostituisce anche la precedente funzione `collar_vegas`: calendario, fixing,

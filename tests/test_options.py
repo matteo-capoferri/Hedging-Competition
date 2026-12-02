@@ -3,9 +3,32 @@ import unittest
 import pandas as pd
 
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
+from backtest.backtesting import select_option
 
 
 class QuoteFilterTests(unittest.TestCase):
+    def test_selection_respects_leg_type_and_equivalent_strike(self):
+        today = pd.Timestamp("2021-01-04")
+        quotes = pd.DataFrame([dict(date=today, actual_underlying_ticker="A",
+            option_ticker=kind, option_type=kind, expiration=today + pd.Timedelta(days=20),
+            strike=120., underlying_settlement=100., option_bid=1., option_ask=1.1)
+            for kind in ("Put", "Call")])
+        chosen = select_option(today, "A", quotes, quotes.iloc[0],
+                               option_type="Call", target_moneyness=1.2)
+        self.assertEqual(chosen.option_type, "Call")
+        self.assertEqual(chosen.strike, 120.)
+
+    def test_selection_allows_five_days_and_ten_percent_band(self):
+        today = pd.Timestamp("2021-01-04")
+        quote = pd.DataFrame([dict(date=today, actual_underlying_ticker="A",
+            option_ticker="call", expiration=today + pd.Timedelta(days=5),
+            strike=109., underlying_settlement=100., option_bid=1., option_ask=1.1)])
+        self.assertEqual(select_option(today, "A", quote).option_ticker, "call")
+        self.assertEqual(select_option(today, "A", quote, quote.iloc[0]).option_ticker, "call")
+        for invalid in (quote.assign(strike=111.),
+                        quote.assign(expiration=today + pd.Timedelta(days=4))):
+            self.assertIsNone(select_option(today, "A", invalid))
+
     def test_prices_at_intrinsic_value_are_excluded(self):
         quotes = pd.DataFrame({
             "strike": [75, 75, 75, 75],

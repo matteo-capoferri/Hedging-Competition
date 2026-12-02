@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from config import OPTION_MIN_DAYS, OPTION_STRIKE_BAND
 
 from backtest.backtesting import prepare_day, select_option, evaluate_option, check_accounting
 from backtest.option_marks import mark_option, mark_diagnostics
@@ -28,12 +29,12 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         market_quotes = legacy alias for marking_quotes.
             Missing settlements are modelled and simulate cash settlement and funding.
     OUTPUT:
-        result = daily P&L, costs and actual holdings for put, call and May hedge.
+        result = daily P&L, costs and holdings for put/call on both futures.
 
-    April uses a put and call sized on each signed leg vega; May keeps the
-    existing net-vega selection, including proxies. New April positions need
-    30 days and a strike within 5% of the equivalent strike; retain until
-    15 days or outside that band. Missing quotes prevent trading, not MTM.
+    Both futures use separate put/call hedges on each signed leg vega.
+    May retains proxy selection with separate IV betas for each option. Positions need
+    OPTION_MIN_DAYS calendar days and a strike within OPTION_STRIKE_BAND of
+    the equivalent strike, for opening and retaining. Missing quotes prevent trading, not MTM.
     """
     dates = pd.DatetimeIndex(dates)
     if dates.empty or dates.hasnans or dates.has_duplicates or not dates.is_monotonic_increasing:
@@ -41,7 +42,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
     if sofr is not None and (not sofr.index.equals(dates) or payment_date is None or payment_date < dates[-1]):
         raise ValueError("Funding dates and payment date must cover the backtest")
     contracts = arguments["contracts"]
-    names = ("put", "call", "may")
+    names = ("put", "call", "may_put", "may_call")
     chosen = dict.fromkeys(names)
     held = dict.fromkeys(names)
     quantity = dict.fromkeys(names, 0)
@@ -69,7 +70,9 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         value = legs["put"]["value"] + legs["call"]["value"]
         deltas = legs["put"]["deltas"] + legs["call"]["deltas"]
         vegas = legs["put"]["vegas"] + legs["call"]["vegas"]
-        target_vegas = {"put": legs["put"]["vegas"][0], "call": legs["call"]["vegas"][0], "may": vegas[1]}
+        target_vegas = {"put": legs["put"]["vegas"][0], "call": legs["call"]["vegas"][0],
+                        "may_put": legs["put"]["vegas"][1], "may_call": legs["call"]["vegas"][1]}
+        option_betas = dict.fromkeys(names, 1.)
 
         # 3. April selects each option type near its equivalent strike.
         for name, kind in (("put", "Put"), ("call", "Call")):
@@ -79,32 +82,43 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
             report[f"target_{name}_strike"] = target
             if target is None:
                 continue
-            if previous is not None and (previous.expiration-today).days >= 15 and .95 <= previous.strike/target <= 1.05:
+            if (previous is not None and (previous.expiration-today).days >= OPTION_MIN_DAYS
+                    and 1 - OPTION_STRIKE_BAND <= previous.strike/target <= 1 + OPTION_STRIKE_BAND):
                 current = daily.loc[daily.option_ticker == previous.option_ticker]
                 chosen[name] = previous if current.empty else current.iloc[0]
                 continue
             candidates = daily.loc[(daily.actual_underlying_ticker == contracts[0])
-                & (daily.option_type == kind) & ((daily.expiration-today).dt.days >= 30)
-                & (daily.strike/target).between(.95, 1.05)].copy()
+                & (daily.option_type == kind) & ((daily.expiration-today).dt.days >= OPTION_MIN_DAYS)
+                & (daily.strike/target).between(1 - OPTION_STRIKE_BAND, 1 + OPTION_STRIKE_BAND)].copy()
             if not candidates.empty:
                 candidates["distance"] = abs(candidates.strike-target)
                 candidates["spread"] = candidates.option_ask-candidates.option_bid
                 chosen[name] = candidates.sort_values(["distance", "spread", "option_ticker"]).iloc[0]
 
-        # May uses exactly the existing selection and historical proxy beta rules.
-        excluded, may_beta = [], None
-        while True:
-            option = select_option(today, contracts[1], quotes, chosen["may"], excluded)
-            if option is None:
-                break
-            underlying = option.actual_underlying_ticker
-            may_beta, _ = estimate_iv_beta(today, contracts[1], underlying, calibration_quotes)
-            weights = estimate_delta_beta(today, underlying, contracts, spot, marking_quotes)
-            if may_beta is not None and weights is not None:
-                last_weights[underlying] = weights
-                break
-            excluded.append(underlying)
-        chosen["may"] = option
+        # Separate May legs; preserve proxy rules and match each equivalent strike.
+        for leg, kind in (("put", "Put"), ("call", "Call")):
+            name = "may_" + leg
+            target = legs[leg].get("strike_may")
+            report[f"target_{name}_strike"] = target
+            if target is None:
+                chosen[name] = None
+                continue
+            excluded = []
+            while True:
+                option = select_option(today, contracts[1], quotes, chosen[name], excluded,
+                                       option_type=kind,
+                                       target_moneyness=target / spot.at[(today, contracts[1]), "settlement"])
+                if option is None:
+                    break
+                underlying = option.actual_underlying_ticker
+                beta, _ = estimate_iv_beta(today, contracts[1], underlying, calibration_quotes)
+                weights = estimate_delta_beta(today, underlying, contracts, spot, marking_quotes)
+                if beta is not None and weights is not None:
+                    option_betas[name] = beta
+                    last_weights[underlying] = weights
+                    break
+                excluded.append(underlying)
+            chosen[name] = option
 
         # Current settlement or explicit same-day model mark; never a frozen price.
         tickers = set(ticker for ticker in held.values() if ticker is not None)
@@ -144,7 +158,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
                 continue
             quantity[name], cost = rebalance_option(quantity[name], target_vegas[name], greeks[ticker][1],
                 option.option_bid, option.option_ask, marks[ticker].settlement_price,
-                beta=may_beta if name == "may" else 1., barrels=barrels, lot_size=lot_size,
+                beta=option_betas[name], barrels=barrels, lot_size=lot_size,
                 tolerance=arguments.get("option_rebalance_tolerance", 0.0))
             option_cost += cost
             held[name] = ticker if quantity[name] else None
@@ -199,7 +213,7 @@ def run_backtest_leg_hedging(dates, arguments, spot, smiles, quotes, *, sofr=Non
         previous_value = value
     result = pd.DataFrame(records).set_index("date")
     result["accounting_error"] = check_accounting(result)
-    result.attrs["strategy"] = "put_call"
+    result.attrs["strategy"] = "put_call_both_futures"
     return result
 
 
