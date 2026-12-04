@@ -1,0 +1,350 @@
+{
+  "ordinary": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 4534818907.246104,
+      "mean_cost": 92663.33333333315,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 4534818907.246104,
+      "mean_cost": 92663.33333333315,
+      "max_front": 0,
+      "max_second": 100
+    }
+  },
+  "same_future_substitutes": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 7832360581.605088,
+      "mean_cost": 90756.66666666656,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 4442496527.536379,
+      "mean_cost": 146850.83333333337,
+      "max_front": 0,
+      "max_second": 100
+    }
+  },
+  "loss_50": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 5454741320.589894,
+      "mean_cost": 90031.66666666653,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 4375673622.471344,
+      "mean_cost": 97214.1666666668,
+      "max_front": 243,
+      "max_second": 100
+    }
+  },
+  "expiry_blocked_roll": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 11152543168.056849,
+      "mean_cost": 110972.08333333356,
+      "max_front": 1242,
+      "max_second": 219
+    },
+    "emergency": {
+      "mean_mse": 8891247370.65291,
+      "mean_cost": 117829.58333333384,
+      "max_front": 727,
+      "max_second": 188
+    }
+  },
+  "loss_25": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 4807789646.81597,
+      "mean_cost": 89669.16666666651,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 4452055156.579728,
+      "mean_cost": 93271.66666666664,
+      "max_front": 121,
+      "max_second": 100
+    }
+  },
+  "loss_100": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 7832360581.605088,
+      "mean_cost": 90756.66666666656,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 4242218566.0410748,
+      "mean_cost": 105161.6666666671,
+      "max_front": 488,
+      "max_second": 100
+    }
+  },
+  "wide_spread_joint_shocks_extreme": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 108432249774.85445,
+      "mean_cost": 329442.9562941919,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 107917694983.20915,
+      "mean_cost": 330622.95629419194,
+      "max_front": 23,
+      "max_second": 100
+    }
+  },
+  "expiry_option_and_future_blackout": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 10432918267.869602,
+      "mean_cost": 109102.0833333335,
+      "max_front": 1242,
+      "max_second": 111
+    },
+    "emergency": {
+      "mean_mse": 8959869121.863277,
+      "mean_cost": 116434.58333333378,
+      "max_front": 958,
+      "max_second": 146
+    }
+  },
+  "loss_100_futures_cap_25": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 7885209142.486344,
+      "mean_cost": 90679.16666666656,
+      "max_front": 0,
+      "max_second": 100
+    },
+    "emergency": {
+      "mean_mse": 6389550049.121727,
+      "mean_cost": 97434.1666666668,
+      "max_front": 225,
+      "max_second": 100
+    }
+  },
+  "longer_expiry_and_blackout": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 13311303274.808264,
+      "mean_cost": 328185.4166666673,
+      "max_front": 3035,
+      "max_second": 180
+    },
+    "emergency": {
+      "mean_mse": 9765869046.618776,
+      "mean_cost": 342877.9166666679,
+      "max_front": 2035,
+      "max_second": 284
+    }
+  },
+  "longer_high_correlation_price_iv": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 35184691487.19255,
+      "mean_cost": 2522679.142881512,
+      "max_front": 3554,
+      "max_second": 475
+    },
+    "emergency": {
+      "mean_mse": 32292252718.106934,
+      "mean_cost": 2636379.1428815164,
+      "max_front": 2554,
+      "max_second": 275
+    }
+  },
+  "long_blackout_futures_cap_25": {
+    "seeds": [
+      73,
+      147,
+      211,
+      331,
+      487,
+      613,
+      733,
+      877,
+      1019,
+      1223,
+      1481,
+      1667
+    ],
+    "pairs": 12,
+    "normal": {
+      "mean_mse": 39162846892.53646,
+      "mean_cost": 326659.16666666727,
+      "max_front": 3035,
+      "max_second": 229
+    },
+    "emergency": {
+      "mean_mse": 37547127459.61007,
+      "mean_cost": 330820.41666666744,
+      "max_front": 3010,
+      "max_second": 181
+    }
+  }
+}

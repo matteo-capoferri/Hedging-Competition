@@ -1,0 +1,31 @@
+{
+  "configuration": "train",
+  "mode": "normal",
+  "commit": "c23884c502d7ee558b8b136a13aad366b7d1ec15",
+  "Kp": 44.302772087141854,
+  "Kc": 78.0,
+  "roll": {
+    "COJ21": 18,
+    "COK21": 2
+  },
+  "first": "2020-01-06",
+  "last": "2021-02-26",
+  "notional": 1000000,
+  "lot": 1000,
+  "costs": 434380.00000000006,
+  "expiry_sessions": 0,
+  "terminal_positions": "{}",
+  "model_marks": 448,
+  "modeled_sessions": 224,
+  "overlapping_strikes": false,
+  "terminal_open_options": 0,
+  "fully_closed": true,
+  "max_accounting_error": 1.862645149230957e-09,
+  "n": 297,
+  "mse": 443806178.10913414,
+  "rmse": 21066.70781373146,
+  "bias": -2332.67945371603,
+  "variance": 438364784.6753451,
+  "cumulative": -692805.7977536608,
+  "frozen_max_daily_error": 1.9208528101444244e-09
+}
