@@ -17,7 +17,7 @@ def prepare_market_data(data_dir, emission_date, contracts, all_options=False):
 
 
 def load_market_data(config):
-    """Return filtered quotes, futures indexed by date/ticker and raw option marks."""
+    """Return calibration quotes, indexed futures, and the raw trading/marking tape."""
     quotes = pd.read_parquet(
         config.parquet,
         columns=["date", "option_ticker", "expiration", "actual_underlying_ticker", "strike", "option_type",

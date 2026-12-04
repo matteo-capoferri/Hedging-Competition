@@ -3,7 +3,7 @@ import pandas as pd
 
 from models.estimate_rho import estimate_rho
 from preprocessing.build_calendar import build_calendar
-from preprocessing.market_inputs import market_inputs
+from preprocessing.market_inputs import collar_markets
 from preprocessing.read_fixings import read_fixings
 from pricing.make_collar_pricer import make_collar_pricer
 from pricing.make_collar_pricer_mm import make_collar_pricer_mm
@@ -38,8 +38,7 @@ def collar_vegas(today, method, pricing_arguments, spot, smiles, bump=0.0001):
     observed_prices = read_fixings(observed, spot)
     uses_april = future["future_ticker"].eq(contracts[0]).to_numpy()
     active = [uses_april.any(), (~uses_april).any()]
-    april_market = market_inputs(today, contracts[0], active[0], spot, smiles)
-    may_market = market_inputs(today, contracts[1], active[1], spot, smiles)
+    april_market, may_market = collar_markets(today, contracts, active, spot, smiles, pricing_arguments)
     arguments = dict(pricing_arguments)
     if "correlation" not in arguments:
         arguments["correlation"] = estimate_rho(today, spot, contracts)

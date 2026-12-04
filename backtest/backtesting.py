@@ -52,7 +52,7 @@ def evaluate_collar(today, method, today_args, spot, smiles):
     return collar_value, (delta_april, delta_may), (vega_april, vega_may)
 
 
-def select_option(today, contract, quotes, previous=None, excluded=()):
+def select_option(today, contract, quotes, previous=None, excluded=(), trading=None, current=None):
     """
     INPUT:
         today = current market date.
@@ -69,12 +69,13 @@ def select_option(today, contract, quotes, previous=None, excluded=()):
     Try the requested future first, then positive correlations in descending order.
     Correlations use up to 60 recent sessions and at least 20 common log returns.
     """
-    daily = quotes.loc[(quotes["date"] == today)
-                       & ~quotes["actual_underlying_ticker"].isin(excluded)]
+    daily = quotes.loc[quotes["date"] == today] if trading is None else trading
+    daily = daily.loc[~daily["actual_underlying_ticker"].isin(excluded)]
+    current = daily if current is None else current
     if previous is not None and previous["actual_underlying_ticker"] in excluded:
         previous = None
     if previous is not None and (previous["expiration"] - today).days >= 15:
-        current = daily.loc[daily["option_ticker"] == previous["option_ticker"]]
+        live = current.loc[current["option_ticker"] == previous["option_ticker"]]
         alternatives = daily.loc[
             (daily["actual_underlying_ticker"] == previous["actual_underlying_ticker"])
             & (daily["expiration"] == previous["expiration"])
@@ -85,14 +86,13 @@ def select_option(today, contract, quotes, previous=None, excluded=()):
             moneyness = previous["strike"] / future_price
             still_atm = 0.95 <= moneyness <= 1.05
         if still_atm:
-            if not current.empty:
-                return current.iloc[0].copy()
-            warnings.warn(
-                f"{previous['option_ticker']} on {today:%Y-%m-%d}: using filtered quote "
-                f"from {previous['date']:%Y-%m-%d}; no current eligible quote. "
-                "ATM status cannot be verified when no same-expiry quotes are available.",
-                RuntimeWarning, stacklevel=2,
-            )
+            if not live.empty:
+                return live.iloc[0].copy()
+            if trading is None:
+                warnings.warn(
+                    f"{previous['option_ticker']} on {today:%Y-%m-%d}: no current eligible quote.",
+                    RuntimeWarning, stacklevel=2,
+                )
             return previous.copy()
     # Start with the original underlying. Build the fallback order only if needed.
     underlying_order = [contract]
@@ -144,6 +144,8 @@ def evaluate_option(today, option, spot, quotes):
     # Use spot when available, otherwise the latest underlying price in quotes.
     if (today, option_underlying) in spot.index:
         latest_future_price = spot.at[(today, option_underlying), "settlement"]
+    elif option["date"] == today and 0 < option["underlying_settlement"] < np.inf:
+        latest_future_price = option["underlying_settlement"]
     else:
         history = quotes.loc[(quotes["actual_underlying_ticker"] == option_underlying)
                              & (quotes["date"] <= today)].sort_values("date")
@@ -155,13 +157,21 @@ def evaluate_option(today, option, spot, quotes):
     )
 
 
-def check_accounting(result):
+def check_accounting(result, *, supported=None):
     """Controlla la riconciliazione giornaliera e restituisce l'errore in USD."""
     # Controllo condiviso da esecuzioni reali e test: non cambia il P&L.
     pnl_from_values = result["portfolio_value"].diff()
     pnl_from_values.iloc[0] = result["portfolio_value"].iloc[0]
     pnl_column = "hedged_pnl" if "hedged_pnl" in result else "delta_hedged_pnl"
     error = result[pnl_column] - pnl_from_values
-    if not np.isfinite(error).all() or not np.allclose(error, 0.0, rtol=0.0, atol=1e-6):
+    if supported is not None:
+        paired = supported & supported.shift(fill_value=True)
+        if not (result.portfolio_value.isna().equals(~supported)
+                and result[pnl_column].isna().equals(~paired)):
+            raise ValueError("Il P&L mancante non si riconcilia con le valutazioni non supportate.")
+        error_to_check = error[paired]
+    else:
+        error_to_check = error
+    if not np.allclose(error_to_check, 0.0, rtol=0.0, atol=1e-6):
         raise ValueError("Il P&L per componenti non riconcilia con il valore del portafoglio.")
     return error

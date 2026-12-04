@@ -1,5 +1,7 @@
 from math import isfinite
 
+from preprocessing.options import MAX_OPTION_SPREAD, MIN_OPTION_MID
+
 
 def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
                      *, beta, barrels=1_000_000, lot_size=1_000, tolerance=0.0):
@@ -20,6 +22,13 @@ def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
     Rebalance one futures-style option: no upfront premium is paid.
     Previous holdings earn their daily settlement P&L separately, before trading.
     """
+    target = target_option(position, collar_vega, option_vega, beta=beta,
+                           barrels=barrels, lot_size=lot_size, tolerance=tolerance)
+    actual, cost, _ = option_order(position, target, bid, ask, settlement, lot_size)
+    return actual, cost
+
+
+def target_option(position, collar_vega, option_vega, *, beta, barrels, lot_size, tolerance):
     if not 0 <= tolerance < 1:
         raise ValueError("Tolerance must be in [0, 1)")
     if not isfinite(collar_vega) or not isfinite(beta):
@@ -34,10 +43,44 @@ def rebalance_option(position, collar_vega, option_vega, bid, ask, settlement,
     # Mantieni la posizione dentro la banda; fuori, raggiungi il bordo vicino.
     # Un target nullo ha banda nulla: la chiusura rimane completa.
     band = int(tolerance * abs(target))
-    target = min(max(position, target - band), target + band)
+    return min(max(position, target - band), target + band)
 
-    # Futures-style options use the same execution accounting as futures.
-    return rebalance_future(position, target, bid, ask, settlement, lot_size)
+
+def valid_option_side(price):
+    return isfinite(price) and price >= 0
+
+
+def option_order(position, target, bid, ask, settlement, lot_size):
+    """Apply executable quotes; a failed flip can still close existing risk."""
+    if target == position:
+        return position, 0., None
+    bid_ok, ask_ok = valid_option_side(bid), valid_option_side(ask)
+    if bid_ok and ask_ok and ask < bid:
+        return position, 0., "crossed_quote"
+    if not (ask_ok if target > position else bid_ok):
+        return position, 0., "missing_quote"
+    if not valid_option_side(settlement):
+        return position, 0., "missing_mark"
+
+    mid = (bid + ask) / 2
+    reason = None
+    if position * target < 0 or abs(target) > abs(position):
+        if not (bid_ok and ask_ok):
+            reason = "missing_quote"
+        elif ask - bid > MAX_OPTION_SPREAD * mid:
+            reason = "wide_spread"
+        elif mid < MIN_OPTION_MID:
+            reason = "low_premium"
+    if reason:
+        if position * target >= 0:
+            return position, 0., reason
+        target = 0
+
+    # Ignore an unusable opposite side when reducing. The traded side is real.
+    bid = bid if bid_ok else float("nan")
+    ask = ask if ask_ok else float("nan")
+    actual, cost = rebalance_future(position, target, bid, ask, settlement, lot_size)
+    return actual, cost, reason
 
 
 def rebalance_future(position, target, bid, ask, settlement, lot_size=1_000):

@@ -65,9 +65,7 @@ class OptionMarkTests(unittest.TestCase):
         self.assertTrue(first.iv_extrapolated)
         self.assertGreater(second.settlement_price, first.settlement_price)
 
-    def test_expiry_and_conflicting_current_quotes_fail(self):
-        with self.assertRaisesRegex(ValueError, 'scadenza'):
-            mark_option(self.expiry, self.option, self.peers, self.peers, self.spot)
+    def test_conflicting_current_quotes_fail(self):
         raw = pd.concat([self.quotes, self.quotes.iloc[[1]].assign(option_ask=3.)])
         with self.assertRaisesRegex(ValueError, 'ambigue'):
             mark_option(self.today, self.option, self.quotes, raw, self.spot)

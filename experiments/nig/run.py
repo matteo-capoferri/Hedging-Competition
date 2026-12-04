@@ -26,6 +26,7 @@ def main(config, settings):
     output = Path(__file__).resolve().parent/'output'/f'paths_{settings.paths}_seed_{settings.seed}'
     output.mkdir(parents=True, exist_ok=True)
     args, kwargs = load_market(config)
+    kwargs["smile_policy"] = None  # Keep the existing common GBM valuation for this experiment.
     print('Dati caricati; backtest GBM di riferimento', flush=True)
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'gbm.csv')

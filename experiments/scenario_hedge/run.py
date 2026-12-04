@@ -18,6 +18,7 @@ def main(config, penalties):
     output = Path(__file__).resolve().parent/'output'
     output.mkdir(parents=True, exist_ok=True)
     args, kwargs = load_market(config)  # Solo preparazione condivisa; nessun modello NIG eseguito.
+    kwargs["smile_policy"] = None  # Keep the existing common GBM valuation for this experiment.
     print('GBM di riferimento', flush=True)
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'gbm.csv')

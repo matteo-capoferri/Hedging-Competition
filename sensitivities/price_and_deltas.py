@@ -3,7 +3,7 @@ import pandas as pd
 
 from models.estimate_rho import estimate_rho
 from preprocessing.build_calendar import build_calendar
-from preprocessing.market_inputs import market_inputs
+from preprocessing.market_inputs import collar_markets
 from preprocessing.read_fixings import read_fixings
 from sensitivities.central_delta import central_delta
 from pricing.make_collar_pricer import make_collar_pricer
@@ -35,6 +35,8 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
     observed, future, time_steps = build_calendar(today, contracts, pricing_arguments.get("schedule"))
     observed_prices = read_fixings(observed, spot)
     if future.empty:
+        if "smile_decisions" in pricing_arguments:
+            collar_markets(today, contracts, (False, False), spot, smiles, pricing_arguments)
         value = price_collar(
             observed_prices, np.empty((1, 0)), put_strike, call_strike, discount_factor
         )
@@ -45,8 +47,9 @@ def price_and_deltas(today, method, pricing_arguments, spot, smiles):
     has_april_fixings = uses_april.any()
     has_may_fixings = (~uses_april).any()
 
-    april_market = market_inputs(today, april, has_april_fixings, spot, smiles)
-    may_market = market_inputs(today, may, has_may_fixings, spot, smiles)
+    april_market, may_market = collar_markets(
+        today, contracts, (has_april_fixings, has_may_fixings), spot, smiles, pricing_arguments
+    )
     price_april, price_may = april_market[0], may_market[0]
 
     if "correlation" not in pricing_arguments:

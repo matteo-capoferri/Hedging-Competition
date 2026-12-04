@@ -29,13 +29,16 @@ def collar_leg_sensitivities(today, arguments, spot, smiles):
     }
     observed, future, _ = build_calendar(today, arguments["contracts"], arguments.get("schedule"))
     april = arguments["contracts"][0]
-    if not future["future_ticker"].eq(april).any():
+    if future.empty:
         return legs
+    april_active = future["future_ticker"].eq(april).any()
     observed_sum = read_fixings(observed, spot).sum()
     remaining_forward = np.mean([spot.at[(today, ticker), "settlement"]
                                  for ticker in future["future_ticker"]])
     for name, key in (("put", "Kp"), ("call", "Kc")):
         residual_strike = ((len(observed)+len(future))*arguments[key]-observed_sum)/len(future)
         if residual_strike > 0:
-            legs[name]["strike"] = spot.at[(today, april), "settlement"]*residual_strike/remaining_forward
+            legs[name]["moneyness"] = residual_strike / remaining_forward
+            if april_active:
+                legs[name]["strike"] = spot.at[(today, april), "settlement"]*residual_strike/remaining_forward
     return legs

@@ -41,6 +41,8 @@ def main(config, paths, seeds, benchmark_only):
         return
 
     start = perf_counter()
+    # Keep the historical common valuation for this pricing-model experiment.
+    kwargs["smile_policy"] = None
     baseline = run_backtest_leg_hedging(*args, **kwargs)
     baseline.to_csv(output/'mm.csv')
     report = dict(mm=dict(**metrics(baseline), seconds=perf_counter()-start), monte_carlo={})

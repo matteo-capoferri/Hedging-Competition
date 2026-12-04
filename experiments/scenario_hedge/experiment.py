@@ -214,6 +214,8 @@ class ScenarioHedge:
             if (option.actual_underlying_ticker not in day['contracts'] or
                     (name == 'may' and option.actual_underlying_ticker != day['contracts'][1])):
                 raise ScenarioFailure('proxy_not_supported')
+            if ticker not in day["greeks"]:
+                raise ScenarioFailure("missing_greeks")
             greek = day['greeks'][ticker]
             if active and (not np.isfinite([option.option_bid, option.option_ask, greek[1]]).all()
                            or option.option_bid < 0 or option.option_ask < option.option_bid or greek[1] <= 0):

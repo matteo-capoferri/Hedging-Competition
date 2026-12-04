@@ -1,8 +1,12 @@
 import pandas as pd
 
 
-def filter_option_quotes(quotes, min_mid=0.05, max_relative_spread=0.50):
-    """Seleziona le opzioni in vita con un mercato sufficientemente liquido."""
+MIN_OPTION_MID = 0.05
+MAX_OPTION_SPREAD = 0.50
+
+
+def filter_option_quotes(quotes, min_mid=MIN_OPTION_MID, max_relative_spread=MAX_OPTION_SPREAD):
+    """Filtro bid/ask per calibrazione e nuovi rischi, indipendente dal settlement."""
     days = quotes["time_to_expiry_days"]
     bid = quotes["option_bid"]
     ask = quotes["option_ask"]
