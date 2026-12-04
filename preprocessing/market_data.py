@@ -25,7 +25,7 @@ def prepare_market_data(data_dir, emission_date, contracts, all_options=False):
     return quotes, spot
 
 
-def load_market_data(config):
+def load_market_data(config, *, through=None):
     """Return separate calibration, trading and marking quotes plus futures."""
     quotes = pd.read_parquet(
         config.parquet,
@@ -35,11 +35,13 @@ def load_market_data(config):
     )
     quotes["date"] = pd.to_datetime(quotes["date"])
     quotes["expiration"] = pd.to_datetime(quotes["expiration"])
+    if through is not None:
+        quotes = quotes.loc[quotes.date.isna() | quotes.date.le(through)].copy()
     keys = quotes[["date", "option_ticker"]]
     if keys.isna().any().any() or keys.duplicated().any():
         raise ValueError(f"{config.parquet}: missing or duplicate date/option_ticker")
 
-    spot = load_futures(config.excel, quotes, config.contracts)
+    spot = load_futures(config.excel, quotes, config.contracts, through=through)
     spot = settlement_for(spot)
     spot = spot.set_index(["date", "future_ticker"])
 
@@ -54,7 +56,7 @@ def load_market_data(config):
     return MarketData(calibration_quotes, trading_quotes, quotes.copy(), spot)
 
 
-def load_futures(excel, quotes, contracts):
+def load_futures(excel, quotes, contracts, *, through=None):
     """Unisce le osservazioni dei futures da Excel e Parquet."""
     april, may = contracts
     columns = ["date", "future_ticker", "settlement", "bid", "ask"]
@@ -65,6 +67,8 @@ def load_futures(excel, quotes, contracts):
         parse_dates=["date"],
     ).assign(future_ticker=april)
 
+    if through is not None:
+        april_spot = april_spot.loc[april_spot.date.isna() | april_spot.date.le(through)]
     if april_spot.date.isna().any() or april_spot.date.duplicated().any():
         raise ValueError(f"{excel}: missing or duplicate date in {april}")
 

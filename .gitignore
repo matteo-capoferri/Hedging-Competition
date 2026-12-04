@@ -1,12 +1,52 @@
-.venv/
-.local_packages/
+# Python and local tools
 __pycache__/
-output/
-.env
-.env.*
+*.py[cod]
+.venv/
+venv/
+.local_packages/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
 .github-upload/
-# Materiale sorgente del corso: resta locale, non necessario nel repository.
-/COJ21_COZ22_historical_series.xlsx
-/unpivoted_bid_offer_train_clean.parquet
+
+# Generated results, course material and raw market data
+output/
+tmp/
+*.zip
+*.7z
+*.tar.gz
+*.parquet
+*.xlsx
+*.xls
+*.xlsm
+*.feather
+*.csv
+/data/*
+!/data/SOFR.csv
 /HedgingLab.pdf
 /Note Hedging.pdf
+
+# Credentials and machine-specific settings
+.env
+.env.*
+.envrc
+.aws/
+.ssh/
+credentials/
+secrets/
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx

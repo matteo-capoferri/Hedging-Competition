@@ -16,8 +16,23 @@ def implied_volatility(future, strike, time, price, option_type):
 
     Find the volatility matching the observed price using undiscounted Black-76.
     """
-    return brentq(lambda sigma: black_76(future, strike, time, sigma, option_type) - price,
-                  1e-10, 5)
+    if (not np.isfinite([future, strike, time, price]).all()
+            or min(future, strike, time) <= 0 or option_type not in ("Call", "Put")):
+        raise ValueError("IV requires positive finite futures, strike and time and a valid option type")
+    intrinsic = max(0., future - strike if option_type == "Call" else strike - future)
+    upper = future if option_type == "Call" else strike
+    if not intrinsic <= price < upper:
+        raise ValueError(f"Option price {price} outside Black-76 bounds [{intrinsic}, {upper})")
+    if price == intrinsic:
+        return 0.
+
+    def objective(sigma):
+        return black_76(future, strike, time, sigma, option_type) - price
+
+    high = 5.
+    if objective(high) < 0:
+        high = max(high, 32. / np.sqrt(time))
+    return brentq(objective, 1e-10, high)
 
 
 def black_greeks(future, strike, time, volatility, option_type):
@@ -42,11 +57,11 @@ def black_greeks(future, strike, time, volatility, option_type):
 
 
 def black_76(F, K, T, sigma, type):
-    if(F<0 or K<0 or sigma<0):
-        raise ValueError("valore input non valido")
+    if (not np.isfinite([F, K, T, sigma]).all() or min(F, K, T, sigma) < 0
+            or type not in ("Call", "Put")):
+        raise ValueError("Black-76 requires finite non-negative inputs and a valid option type")
 
-# Controlli per parametri nulli
-    if T == 0 or sigma == 0:
+    if min(F, K, T, sigma) == 0:
         if type == "Call":
             return max(F - K, 0)
         return max(K - F, 0)

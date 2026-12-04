@@ -25,6 +25,7 @@ def prepare_day(today, pricing_arguments, spot, quotes, sofr, payment_date):
     today_quotes = None if quotes is None else quotes.loc[quotes["date"] == today]
     rho = estimate_rho(today, spot, contracts)
     today_args = dict(pricing_arguments, correlation=rho)
+    today_args.setdefault("DF", 1.0)
     cash_growth = 1.0
     if sofr is not None:
         rate = sofr.at[today, "known_rate"]

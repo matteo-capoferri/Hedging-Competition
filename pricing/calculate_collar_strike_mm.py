@@ -59,4 +59,13 @@ def calculate_collar_strike_mm(price_april, price_may, smiles, issue_date, contr
         return black_76(F=forward_avg, K=strike, T=1.0, sigma=total_vol, type=kind)
 
     call_value = option_value(call_strike, "Call")
-    return brentq(lambda strike: option_value(strike, "Put") - call_value, 0.0, forward_avg)
+    if not np.isfinite(call_value):
+        raise ValueError("Non-finite Asian call value at issue")
+    def objective(strike):
+        return option_value(strike, "Put") - call_value
+
+    upper = forward_avg
+    if objective(upper) < 0:
+        # Put(K) >= K - E[A], even when IV depends on K.
+        upper += call_value + max(1e-8, call_value * 1e-8)
+    return brentq(objective, 0.0, upper)

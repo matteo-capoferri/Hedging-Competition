@@ -11,7 +11,7 @@ def prepare_sofr(csv_path, dates):
     if data.SOFR.abs().eq(float("inf")).any():
         raise ValueError(f"{csv_path}: non-finite SOFR rate")
     fixings = data.set_index("observation_date")["SOFR"].dropna().sort_index() / 100
-    if fixings.empty or fixings.index[0] >= dates[0] or fixings.index[-1] < dates[-1]:
+    if fixings.empty or fixings.index[0] >= dates[0]:
         raise ValueError("Servono i fixing SOFR dal giorno precedente fino a fine backtest.")
 
     # SOFR publication days in the lab periods (FRED SOFR, NY Fed).
@@ -21,20 +21,29 @@ def prepare_sofr(csv_path, dates):
     holidays = holidays.difference(pd.to_datetime(["2021-06-18", "2021-12-31"]))
     sessions = pd.bdate_range(start, end).difference(holidays)
     previous = sessions[sessions < dates[0]][-1]
-    missing = sessions[sessions >= previous].difference(fixings.index)
+    required = sessions[(sessions >= previous) & (sessions < end)]
+    missing = required.difference(fixings.index)
     if len(missing):
         raise ValueError(f"{csv_path}: missing SOFR observation on {missing[0].date()}")
 
     # Un fixing diventa pubblico il giorno lavorativo SOFR successivo.
-    published = fixings.shift(1)
+    # The observation for the last valuation date is published afterwards.
+    # An empty slot at that date can timestamp publication of the previous rate.
+    published = fixings.reindex(fixings.index.union([end])) if end in sessions else fixings
+    published = published.shift(1)
     known_rate = published.reindex(dates, method="ffill")
     if known_rate.isna().any():
         raise ValueError("Manca un fixing SOFR già pubblicato alla prima valutazione.")
 
     # Indice realizzato ACT/360: il fixing del venerdì copre anche il weekend.
+    # An accrual endpoint does not require the fixing observed at that endpoint.
+    if end > fixings.index[-1]:
+        fixings = fixings.reindex(fixings.index.union([end]))
     days = fixings.index.to_series().diff().dt.days
     growth = 1 + fixings.shift(1) * days / 360
     growth.iloc[0] = 1.0
+    if not growth.loc[:end].map(lambda x: x > 0 and x < float("inf")).all():
+        raise ValueError(f"{csv_path}: invalid SOFR cash growth")
     cash_index = growth.cumprod()
     # Interesse semplice tra due fixing, anche se nel mezzo il Brent è aperto.
     calendar = cash_index.index.union(dates)
