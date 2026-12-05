@@ -58,39 +58,62 @@
 %------------------------------------------------------------------------------
 % CONTRACT AND MARKET DATA
 %------------------------------------------------------------------------------
-\section{The Collar and the Hedging Problem}
+\section{The Asian Brent Collar}
 \label{sec:contract}
 
-On 6 January 2020, the market maker enters a collar on the average Brent
-futures price in February 2021. The task is to hedge its risk until the final
-fixing with the Brent futures and listed options available in the data. Futures
-and option settlements support valuation, bid and ask quotes support simulated
-trades, and the SOFR series is used for discounting and funding.
+The instrument specified in the term sheet is a zero-cost Asian collar on
+ICE Brent Crude Oil futures. It is issued on 6 January 2020, has a notional
+of one million barrels, and averages prices over February 2021. The client
+buys a call and sells a put on the same reference value $A$. The market
+maker holds the opposite position \cite{assignment}.
 
-The market maker is long a put and short a call on the arithmetic average
-$A$ of the fixings. The payoff per barrel is
+Let $t_1<\cdots<t_{20}$ be the February fixing dates and let $F_1(t)$ and
+$F_2(t)$ be the settlement prices of the April 2021 (\texttt{COJ21}) and
+May 2021 (\texttt{COK21}) futures on date $t$. The first \FrontFixings{}
+fixings, through Thursday, 25 February, use the April future. The final
+fixing, on Friday, 26 February, uses the May future. Each fixing carries
+the same weight in the reference average \cite{hedging-note}.
 \begin{equation}
-  (K_p-A)^+-(A-K_c)^+,
-  \qquad K_c=\ReportKcall.
+  A=\frac{1}{20}\left(\sum_{i=1}^{19} F_1(t_i)+F_2(t_{20})\right)
+   =\frac{19}{20}A_1+\frac{1}{20}A_2,
+  \label{eq:reference-average}
+\end{equation}
+where $A_1$ is the average of the April fixings and $A_2$ is the May
+settlement on the final fixing date. Both options therefore depend on an
+average across dates and on a basket of two futures contracts.
+
+The call strike is fixed at $K_c=\ReportKcall$ USD per barrel. To make
+the initial premium zero, we choose $K_p$ so that the put and call have
+the same value. We price the same fixing schedule in two ways. Moment
+matching uses a single lognormal distribution with the same mean and
+variance as $A$. Correlated Monte Carlo builds $A$ from simulated futures paths.
+The payoff diagram uses the moment-matching strike $K_p=\ReportKput$
+USD per barrel with flat smile tails. Section~\ref{sec:pricing} reports
+the results for both methods.
+
+The market maker's payoff at the end of the averaging period is
+\begin{equation}
+  \Pi_{\mathrm{MM}}(A)=(K_p-A)^+-(A-K_c)^+
+  \qquad \text{in USD per barrel},
   \label{eq:payoff}
 \end{equation}
-The put strike $K_p$ makes the collar worth zero at inception
-(Section~\ref{sec:pricing}). The notional is one million barrels.
+where $x^+=\max(x,0)$. Below $K_p$, the long put pays the market maker.
+Between the strikes, both options expire with zero payoff. Above $K_c$,
+the market maker pays the excess of $A$ over the call strike. The total
+cash flow is the payoff in Figure~\ref{fig:01_contract} multiplied by
+the notional.
 
-The 20 February fixings use \texttt{COJ21} for \FrontFixings{} sessions through
-Thursday, 25 February. The final fixing, on Friday, 26 February, uses
-\texttt{COK21}. Figure~\ref{fig:01_contract} shows the payoff and the fixing
-calendar. The assignment's backtest window ends on 28 February
-\cite{assignment}. The last ICE Brent session in that window is 26 February,
-giving \ReportSessions{} trading sessions for the backtest.
+\visual[.86]{01_contract}{Market maker's payoff per barrel as a function of the February average $A$. The plot uses the moment-matching put strike, shown rounded to two decimals.}
 
-\visual[.92]{01_contract}{Payoff per barrel from the market maker's perspective, and the futures contract used for each February fixing.}
-
+\newpage
 \section{Market Data and Daily Calibration}
 \label{sec:calibration}
 
 \subsection{Trading calendar and quote filters}
 
+The assignment's backtest window ends on 28 February 2021 \cite{assignment}.
+The last ICE Brent session in that window is 26 February, giving
+\ReportSessions{} trading sessions from inception.
 The workbook supplies the front-future series. The Parquet file supplies the
 option quotes and the second-future series. The CSV supplies SOFR. We build
 the calendar from ICE Brent sessions \cite{ice}. Each trading session remains
@@ -168,6 +191,16 @@ co-movement, and the minimum sample limits unstable early estimates.
 \section{Collar Pricing and Sensitivities}
 \label{sec:pricing}
 
+At inception, each method prices the call at the fixed strike and uses
+Brent's root-finding method to solve for the put strike.
+\begin{equation}
+  P_0(K_p)-C_0(\ReportKcall)=0 .
+  \label{eq:zero-cost-put}
+\end{equation}
+Each trial put strike changes the moneyness, so we read the volatility
+from both futures smiles again before valuing the put. The two methods
+below use the same market inputs, the same fixing dates, and flat smile tails.
+
 \subsection{Observed fixings and equivalent moneyness}
 
 Let $N$ be the total number of fixings, $m$ the number still to come, and
@@ -188,10 +221,12 @@ fixings are known, we evaluate the payoff directly.
 
 \subsection{Moment matching}
 
-Moment matching computes the mean and variance of the remaining average
-under the joint lognormal model. Let $F_i$ be today's price of the future
-assigned to fixing $i$, $\sigma_i$ its volatility, and $u_i$ the time to the
-fixing in years. A pair of fixings shares Brownian risk up to the earlier one.
+The arithmetic average of correlated lognormal futures does not generally
+have a lognormal distribution. Moment matching replaces it with a single
+lognormal variable that has the same mean and variance. Let $F_i$ be
+today's price of the future assigned to fixing $i$, $\sigma_i$ its
+volatility, and $u_i$ the time to the fixing in years. A pair of fixings
+shares Brownian risk up to the earlier one.
 \begin{align}
   M &= \frac{1}{m}\sum_i F_i,\\
   V &= \frac{1}{m^2}\sum_{i,j} F_iF_j
@@ -201,42 +236,58 @@ fixing in years. A pair of fixings shares Brownian risk up to the earlier one.
 \end{align}
 The correlation $\rho_{ij}$ is one for two fixings on the same future and
 $\rho$ otherwise. A lognormal variable with mean $M$ and log variance $s^2$
-has level variance $M^2(\exp(s^2)-1)=V$. Black-76 then prices the approximate
-remaining average from forward $M$ and total volatility $s$. This preserves
-the first two moments of the arithmetic average and gives a closed-form
-valuation. We use this method in both main hedging runs.
+has level variance $M^2(\exp(s^2)-1)=V$. We then price the option on this
+proxy with Black-76, using forward $M$ and total volatility $s$. This gives
+a closed-form price for each trial strike. The distributional approximation
+can affect option payoffs in the tails. We use this method in both main
+hedging runs.
 
-\subsection{Monte Carlo on the fixing dates}
+\subsection{Correlated Monte Carlo}
 
-For path $b$ and fixing $i$, we sample the level of the relevant future:
+At each time step, we draw independent standard normals $Z$ and $\widetilde Z$.
+The April shock is $Z$, and the May shock is
+$\rho Z+\sqrt{1-\rho^2}\widetilde Z$. This gives the two futures shocks
+correlation $\rho$. For path $b$ and fixing $i$, we sample the level of
+the future assigned to that date.
 \begin{equation}
   F_i^{(b)} = F_i \exp\!\left[-\tfrac12\sigma_i^2 u_i
                                 +\sigma_i W_i^{(b)}(u_i)\right],
   \label{eq:mc-fixing}
 \end{equation}
-where the Brownian motions for the two futures have correlation $\rho$.
-We take the arithmetic mean of the simulated fixings, apply the option
-payoff to each path, and average the results. We multiply by $m/N$ and
-discount using SOFR. The code pairs each draw with its antithetic draw and
-reuses the same shocks across strike trials and Greek bumps. Both methods
+Here $W_i^{(b)}$ is the Brownian path for the future used at fixing $i$.
+At inception each path contributes 19 April fixings and one May fixing.
+We average the prices along the path and apply the option payoff. We
+estimate the price by averaging these payoffs, scaling by $m/N$ and
+discounting using SOFR. The code uses antithetic pairs and reuses the
+same underlying shocks across strike trials and Greek bumps. Both methods
 follow the technical note \cite{hedging-note}.
 
 With a single fixing, the average is one lognormal future price and
 Black-76 provides an exact reference under the model.
-Figure~\ref{fig:09_vanilla_validation} shows how the Monte Carlo uncertainty
-falls as the number of paths increases.
 
-\visual[.92]{09_vanilla_validation}{One-fixing validation at three maturities. The horizontal line is the Black-76 reference, which moment matching reproduces. The Monte Carlo points include 95\% intervals estimated from antithetic pairs.}
+\subsection{Inception prices by method}
 
-\subsection{Zero-cost strikes and Greeks}
+\begin{center}
+  \begin{minipage}{\linewidth}
+  \centering
+  \begin{tabular}{lrrr}
+    \toprule
+    Method & Put strike $K_p$ & Put PV & Call PV \\
+    \midrule
+    Moment matching & \ReportKput & \IssuePV & \IssuePV \\
+    Correlated Monte Carlo & \MCPut & \MCIssuePV & \MCIssuePV \\
+    \bottomrule
+  \end{tabular}
+  \captionof{table}{Inception values in USD per barrel, before applying position signs. Both methods use $K_c=\ReportKcall$, flat tails and the 19 April and one May fixings. Monte Carlo uses 10,000 paths and seed 42.}
+  \label{tab:inception-prices}
+  \end{minipage}
+\end{center}
 
-We set $K_c$ at inception and solve for the put strike $K_p$ that makes the
-put and call values equal. Each trial strike uses a fresh reading of implied
-volatility at its equivalent moneyness. With flat tails, moment matching
-gives $K_p=\ReportKput$ and each option is worth about USD \IssuePV{} per
-barrel before applying the position sign. With 10,000 paths and seed 42,
-Monte Carlo gives $K_p=\MCPut$. With the bounded cubic tails, moment
-matching gives $K_p=\CubicPut$.
+Each method solves \eqref{eq:zero-cost-put} at its own put strike, so the
+net inception value is zero in both cases. Figure~\ref{fig:03_pricing_risk}
+shows how the initial collar value changes across trial put strikes.
+
+\subsection{Greeks}
 
 We calculate delta with central differences in the futures prices. The
 volatility curve is held fixed in moneyness during these bumps. We calculate
@@ -253,6 +304,8 @@ shown later in Section~\ref{sec:hedge}.
 \section{Hedge Construction and Execution}
 \label{sec:hedge}
 
+The market maker rebalances the hedge with the available futures and
+listed options until the final fixing.
 We manage the collar's volatility exposures separately by option leg and
 future. We use the second future to offset its residual delta after option
 trades. The benchmark and the liquidity-aware variant share the pricing,
@@ -375,8 +428,9 @@ performance after opening when comparing the smile tails.
 
 \subsection{Effect of the smile tail rule on P\&L}
 
-With the liquidity-aware strategy and a new zero-cost strike calculated for
-each rule, the MSE is \VariantMSE{} million USD$^2$ for flat tails and
+With the liquidity-aware strategy and the put strike recalculated under
+each rule ($\ReportKput$ for flat tails and $\CubicPut$ for bounded cubic tails),
+the MSE is \VariantMSE{} million USD$^2$ for flat tails and
 \CubicMSE{} million USD$^2$ for bounded cubic tails. From the second session
 onward it is \FlatPostOpenMSE{} and \CubicPostOpenMSE{}, respectively.
 This comparison includes each rule's effect on the initial strike and the

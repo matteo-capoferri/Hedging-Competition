@@ -68,41 +68,29 @@ def dates_axis(axis):
     axis.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
 
 
-def contract_figure(summary, schedule):
-    """Use the collar strikes and fixing schedule to write the payoff and calendar figure."""
-    fig, (payoff, calendar) = plt.subplots(1, 2, figsize=(7.1, 3.05), layout="constrained")
-    setup_axis(payoff, "Collar payoff")
-    average = np.linspace(25, 100, 350)
-    put = np.maximum(summary["Kp"] - average, 0)
-    call = -np.maximum(average - summary["Kc"], 0)
-    values = put + call
-    payoff.plot(average, values, color=NAVY, lw=2.3, label="Collar")
-    payoff.plot(average, put, color=TEAL, lw=1.3, ls="--", label="Long put")
-    payoff.plot(average, call, color=ORANGE, lw=1.3, ls=":", label="Short call")
-    payoff.fill_between(average, values, where=values > 0, color=TEAL, alpha=.16)
-    payoff.fill_between(average, values, where=values < 0, color=ORANGE, alpha=.17)
+def contract_figure(summary):
+    """Write the market maker's payoff diagram using the full-precision strike values."""
+    fig, payoff = plt.subplots(figsize=(6.3, 2.55), layout="constrained")
+    setup_axis(payoff, "Market maker's payoff")
+    put_strike, call_strike = summary["Kp"], summary["Kc"]
+    display_span = .6 * (call_strike - put_strike)
+    average = np.array([put_strike - display_span, put_strike,
+                        call_strike, call_strike + display_span])
+    values = np.maximum(put_strike - average, 0) - np.maximum(average - call_strike, 0)
+    payoff.fill_between(average[:2], values[:2], color=TEAL, alpha=.16)
+    payoff.fill_between(average[-2:], values[-2:], color=ORANGE, alpha=.17)
     payoff.axhline(0, color=GRAY, lw=.7)
-    for key, text, color in [("Kp", "Put strike", TEAL), ("Kc", "Call strike", ORANGE)]:
-        x = summary[key]
-        payoff.axvline(x, ls="--", color=color, lw=1)
-        payoff.text(x, 15, f"{text}\n{format_number(x, 2)}", color=color, ha="center", fontsize=8,
-                    bbox={"facecolor": "white", "edgecolor": "none", "pad": 1})
-    payoff.set(xlabel="Average of fixings (USD/bbl)", ylabel="Payoff (USD/bbl)", ylim=(-24, 23))
-    payoff.legend(frameon=False, loc="lower left", fontsize=7)
-
-    setup_axis(calendar, "February 2021 fixings", grid=False)
-    for offset, date in enumerate(schedule.date):
-        row, weekday = divmod((date - schedule.date.iloc[0]).days, 7)
-        color = NAVY if schedule.future_ticker.iloc[offset] == TRAIN.contracts[0] else TEAL
-        calendar.scatter(weekday, 3 - row, s=440, marker="s", color=color)
-        calendar.text(weekday, 3 - row, str(date.day), color="white", ha="center", va="center", fontsize=8)
-    for col, label in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri"]):
-        calendar.text(col, 3.65, label, ha="center", va="center", color=GRAY, fontsize=8)
-    for row, (ticker, count) in enumerate(summary["roll"].items()):
-        color = NAVY if ticker == TRAIN.contracts[0] else TEAL
-        calendar.text(.65 + 2.5 * row, -.65, f"{ticker}  ·  {count}", color=color, ha="center", weight="bold")
-    calendar.set(xlim=(-.55, 4.55), ylim=(-.92, 3.95))
-    calendar.set_axis_off()
+    payoff.plot(average, values, color=NAVY, lw=2.5)
+    for strike, label, color in [(put_strike, "Put strike", TEAL), (call_strike, "Call strike", ORANGE)]:
+        payoff.axvline(strike, ls="--", color=color, lw=1)
+        payoff.scatter(strike, 0, color=color, edgecolor="white", linewidth=.7, s=35, zorder=4)
+        payoff.text(strike, .90, f"{label}\n{format_number(strike, 2)}", transform=payoff.get_xaxis_transform(),
+                    color=color, ha="center", va="top", fontsize=9,
+                    bbox={"facecolor": "white", "edgecolor": "none", "pad": 2})
+    payoff.text((put_strike + call_strike) / 2, .14 * display_span, "Zero payoff",
+                color=GRAY, ha="center", va="bottom", fontsize=8)
+    payoff.set(xlabel="February average, A (USD/bbl)", ylabel="Payoff (USD/bbl)",
+               ylim=(-1.12 * display_span, 1.17 * display_span))
     save(fig, "01_contract")
 
 
@@ -357,6 +345,7 @@ def write_facts(baseline, benchmark, variant, daily, cubic, cubic_daily, monte_c
         "ReportSessions": (variant["n"], 0), "ReportKput": (variant["Kp"], 4), "ReportKcall": (variant["Kc"], 0),
         "FrontFixings": (variant["roll"][TRAIN.contracts[0]], 0),
         "IssuePV": (variant["inception_prices_per_barrel"]["long_put"], 4),
+        "MCIssuePV": (monte_carlo["inception_prices_per_barrel"]["long_put"], 4),
         "MCPut": (monte_carlo["Kp"], 4), "CubicPut": (cubic["Kp"], 4),
         "SmileAuditNodes": (edge["observations"], 0),
         "FlatWingRMSE": (edge["flat"]["rmse_iv_points"], 3),
@@ -410,7 +399,7 @@ def main():
     sample = market.calibration_quotes.loc[lambda q: q.actual_underlying_ticker.isin(TRAIN.contracts)]
     smiles = extract_smile(sample)
 
-    contract_figure(variant, schedule)
+    contract_figure(variant)
     data_figure(market, smiles)
     smile_tails_figure(smiles, daily.index)
     pricing_figure(variant, market, smiles, schedule, daily)
