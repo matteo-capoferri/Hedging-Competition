@@ -3,10 +3,11 @@ import pandas as pd
 
 
 def estimate_rho(today, spot, contracts, window=60, min_obs=20, fallback=0.8):
-    """Correlazione dei log-rendimenti dei due futures osservati fino a oggi.
+    """Estimate the futures correlation from log returns observed through today.
 
-    Usa al massimo window coppie valide. Con dati insufficienti o una
-    varianza nulla restituisce fallback (eventualmente l'ultima stima).
+    Inputs are the valuation date, the settlement history, the pair of
+    contracts and the observation limits. Returns the correlation of the
+    latest valid pairs, or fallback if the sample is too small or constant.
     """
     if not 2 <= min_obs <= window:
         raise ValueError("Require 2 <= min_obs <= window")

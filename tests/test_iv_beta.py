@@ -43,9 +43,9 @@ class IVBetaTests(unittest.TestCase):
         quotes["underlying_settlement"] += quotes.date.map(dict(zip(self.dates, np.sin(np.arange(65)))))
         original = quotes.copy()
         previous = quotes.loc[quotes.actual_underlying_ticker == "A"].iloc[-1]
-        choice = select_option(self.dates[-1], "A", quotes, previous, excluded=["A"])
+        choice = select_option(self.dates[-1], "A", quotes, previous, excluded=["A"], option_type="Call")
         self.assertEqual(choice.actual_underlying_ticker, "B")
-        self.assertIsNone(select_option(self.dates[-1], "A", quotes, previous, excluded=["A", "B"]))
+        self.assertIsNone(select_option(self.dates[-1], "A", quotes, previous, excluded=["A", "B"], option_type="Call"))
         pd.testing.assert_frame_equal(quotes, original)
 
 

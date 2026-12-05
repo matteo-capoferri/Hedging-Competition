@@ -7,15 +7,15 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from backtest.backtesting import evaluate_collar
+from backtest.submission import load_market
 from config import TRAIN, TEST, add_data_args, selected_config
-from main import load_market
 from preprocessing.build_calendar import build_calendar, fixing_schedule, ice_sessions
 from preprocessing.sofr import prepare_sofr
+from sensitivities.collar_leg_sensitivities import price_deltas_vegas
 
 
 class LabConfigTests(unittest.TestCase):
-    def test_only_final_fixing_uses_second_future(self):
+    def test_only_final_fixing_uses_second_future_for_both_lab_contracts(self):
         for config, first, roll, last, count in [
             (TRAIN, "2021-02-01", "2021-02-26", "2021-02-26", 20),
             (TEST, "2022-10-03", "2022-10-31", "2022-10-31", 21),
@@ -27,6 +27,9 @@ class LabConfigTests(unittest.TestCase):
             self.assertEqual(schedule.future_ticker.tolist(), [
                 config.contracts[int(day >= pd.Timestamp(roll))] for day in expected])
             self.assertEqual(schedule.future_ticker.eq(config.contracts[1]).sum(), 1)
+            observed, future, _ = build_calendar(expected[-2], config.contracts)
+            self.assertEqual(observed.iloc[-1].future_ticker, config.contracts[0])
+            self.assertEqual(future.future_ticker.tolist(), [config.contracts[1]])
             observed, future, steps = build_calendar(pd.Timestamp(last), config.contracts, schedule)
             self.assertEqual(len(observed), count)
             self.assertTrue(future.empty)
@@ -40,13 +43,12 @@ class LabConfigTests(unittest.TestCase):
         smile = {"K": [55., 85.], "IV": [.35, .29]}
         smiles = {c: {d: smile.copy() for d in schedule.date} for c in TEST.contracts}
         args = dict(Kp=65., Kc=78., contracts=TEST.contracts, schedule=schedule, DF=.997)
-        value, delta, vega = evaluate_collar(day, "mm", args, spot, smiles)
+        initial = price_deltas_vegas(day, args, spot, smiles)
         spot.loc[index.get_level_values(0) > day] = 900.
         for history in smiles.values():
             for d in schedule.date[schedule.date > day]:
                 history[d]["IV"] = [2., 3.]
-        new_value, new_delta, new_vega = evaluate_collar(day, "mm", args, spot, smiles)
-        np.testing.assert_equal((value, *delta, *vega), (new_value, *new_delta, *new_vega))
+        np.testing.assert_equal(initial, price_deltas_vegas(day, args, spot, smiles))
 
     def test_test_paths_and_last_fixing(self):
         with TemporaryDirectory() as directory:
@@ -73,11 +75,11 @@ class LabConfigTests(unittest.TestCase):
             pd.concat(frames).to_parquet(config.parquet, index=False)
             rates = pd.DataFrame(dict(observation_date=pd.bdate_range("2021-04-01", days[-1]), SOFR=1.))
             rates.to_csv(config.sofr, index=False)
-            args, kwargs = load_market(config)
-            self.assertEqual(args[0][0], TEST.emission_date)
-            self.assertEqual(args[0][-1], kwargs["payment_date"])
-            self.assertEqual(kwargs["payment_date"], pd.Timestamp("2022-10-31"))
-            self.assertGreater(args[1]["Kp"], 0.)
+            dates, settings, market, _ = load_market(config)
+            self.assertEqual(dates[0], TEST.emission_date)
+            self.assertEqual(dates[-1], pd.Timestamp("2022-10-31"))
+            self.assertLessEqual(market.marking_quotes.date.max(), dates[-1])
+            self.assertGreater(settings["Kp"], 0.)
             front.loc[front.date != days[-1]].to_excel(config.excel, sheet_name=first, index=False)
             with self.assertRaisesRegex(ValueError, "2022-10-31"):
                 load_market(config)

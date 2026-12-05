@@ -9,7 +9,7 @@ OPTION_STRIKE_BAND = 0.10
 OPTION_MIN_DAYS = 5  # Calendar days, for both opening and retaining an option.
 TRAIN_QUOTES = "unpivoted_bid_offer_train_clean.parquet"
 WORKBOOK = "COJ21_COZ22_historical_series.xlsx"
-DATA_DIR = ROOT if (ROOT / WORKBOOK).is_file() or (ROOT / TRAIN_QUOTES).is_file() else ROOT.parent
+DATA_DIR = ROOT if (ROOT / WORKBOOK).is_file() and (ROOT / TRAIN_QUOTES).is_file() else ROOT.parent
 
 
 @dataclass(frozen=True)
@@ -42,13 +42,12 @@ def add_data_args(parser):
     parser.add_argument("--data-dir", type=Path, help="Directory for default market files")
     for name in ("parquet", "excel", "sofr"):
         parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--front-expiry", type=pd.Timestamp)
 
 
 def selected_config(args):
     config = TRAIN if args.config == "train" else TEST
     if args.data_dir:
         config = config.with_data_dir(args.data_dir)
-    overrides = {name: getattr(args, name) for name in ("excel", "parquet", "sofr", "front_expiry")
+    overrides = {name: getattr(args, name) for name in ("excel", "parquet", "sofr")
                  if getattr(args, name) is not None}
     return replace(config, **overrides)

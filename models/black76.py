@@ -31,6 +31,7 @@ def implied_volatility(future, strike, time, price, option_type):
 
     high = 5.
     if objective(high) < 0:
+        # A short-dated option may require a higher annual volatility to bracket the root.
         high = max(high, 32. / np.sqrt(time))
     return brentq(objective, 1e-10, high)
 
@@ -57,6 +58,11 @@ def black_greeks(future, strike, time, volatility, option_type):
 
 
 def black_76(F, K, T, sigma, type):
+    """Return the undiscounted option value per barrel under Black-76.
+
+    Inputs are the futures price, strike, time to expiry in years, annual
+    volatility as a decimal, and option type (Call or Put).
+    """
     if (not np.isfinite([F, K, T, sigma]).all() or min(F, K, T, sigma) < 0
             or type not in ("Call", "Put")):
         raise ValueError("Black-76 requires finite non-negative inputs and a valid option type")

@@ -1,8 +1,6 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import pandas as pd
-
-from config import TRAIN
 
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
 
@@ -15,18 +13,13 @@ class MarketData:
     spot: pd.DataFrame
 
 
-def prepare_market_data(data_dir, emission_date, contracts, all_options=False):
-    """Original training interface used by notebooks."""
-    config = replace(TRAIN.with_data_dir(data_dir), emission_date=emission_date, contracts=contracts)
-    market = load_market_data(config)
-    quotes, spot = market.calibration_quotes, market.spot
-    if not all_options:
-        quotes = quotes.loc[quotes.actual_underlying_ticker.isin(contracts)]
-    return quotes, spot
-
-
 def load_market_data(config, *, through=None):
-    """Return separate calibration, trading and marking quotes plus futures."""
+    """Load options and futures from the paths in the replay configuration.
+
+    The optional cutoff limits both sources to information available through
+    that date. Returns a MarketData object with separate quote tables for
+    calibration, trading and marking, and consolidated futures settlements.
+    """
     quotes = pd.read_parquet(
         config.parquet,
         columns=["date", "option_ticker", "expiration", "actual_underlying_ticker", "strike", "option_type",
@@ -57,7 +50,12 @@ def load_market_data(config, *, through=None):
 
 
 def load_futures(excel, quotes, contracts, *, through=None):
-    """Unisce le osservazioni dei futures da Excel e Parquet."""
+    """Merge front futures quotes from Excel with second futures quotes from the option table.
+
+    Inputs are the workbook path, the option quotes, the two contract codes
+    and an optional cutoff. Returns dated settlement, bid and ask rows.
+    Conflicting daily values are checked during consolidation.
+    """
     april, may = contracts
     columns = ["date", "future_ticker", "settlement", "bid", "ask"]
 

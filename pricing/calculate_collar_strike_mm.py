@@ -6,7 +6,7 @@ from pricing.select_vols import select_vols
 
 
 def calculate_collar_strike_mm(price_april, price_may, smiles, issue_date, contracts, future,
-                               time_steps, call_strike, correlation=0.8):
+                               time_steps, call_strike, correlation=0.8, *, extrapolation="flat"):
     """
     INPUT:
         price_april = April futures settlement at issue.
@@ -18,6 +18,7 @@ def calculate_collar_strike_mm(price_april, price_may, smiles, issue_date, contr
         time_steps = consecutive intervals in years, starting at issue.
         call_strike = fixed strike of the collar call.
         correlation = correlation between the two futures shocks.
+        extrapolation = tail policy for each implied volatility smile.
 
     OUTPUT:
         put_strike = put strike that matches the call value at issue.
@@ -43,7 +44,7 @@ def calculate_collar_strike_mm(price_april, price_may, smiles, issue_date, contr
 
         vol_april, vol_may = select_vols(
             strike, price_april, price_may, forward_avg,
-            smile_april, smile_may,
+            smile_april, smile_may, extrapolation,
         )
 
         var_april = price_april**2 * np.expm1(vol_april**2 * shared_april).mean()
@@ -58,6 +59,7 @@ def calculate_collar_strike_mm(price_april, price_may, smiles, issue_date, contr
         total_vol = np.sqrt(np.log1p(variance / forward_avg**2))
         return black_76(F=forward_avg, K=strike, T=1.0, sigma=total_vol, type=kind)
 
+    # The call strike stays fixed while Brent's method searches for an equally valuable put.
     call_value = option_value(call_strike, "Call")
     if not np.isfinite(call_value):
         raise ValueError("Non-finite Asian call value at issue")

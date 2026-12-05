@@ -27,9 +27,11 @@ def make_collar_pricer_mm(observed_prices, uses_april, time_steps, april_market,
     residual_call = (n_fixings * pricing_arguments["Kc"] - observed_sum) / n_remaining
     discount_factor = pricing_arguments["DF"]
     correlation = pricing_arguments.get("correlation", 0.8)
+    extrapolation = pricing_arguments.get("smile_extrapolation", "flat")
     ref_april, smile_april = april_market
     ref_may, smile_may = may_market
 
+    # Two fixings share Brownian risk up to the earlier fixing time.
     fixing_times = np.cumsum(time_steps)
     shared_times = np.minimum.outer(fixing_times, fixing_times)
     same_contract = uses_april[:, None] == uses_april[None, :]
@@ -43,9 +45,10 @@ def make_collar_pricer_mm(observed_prices, uses_april, time_steps, april_market,
             if strike <= 0:
                 return 0.0 if kind == "Put" else forward_avg - strike
             vol_april, vol_may = select_vols(
-                strike, ref_april, ref_may, forward_avg, smile_april, smile_may,
+                strike, ref_april, ref_may, forward_avg, smile_april, smile_may, extrapolation,
             )
             volatilities = np.where(uses_april, vol_april, vol_may)
+            # Match the variance of the remaining average to a single lognormal price.
             covariance = np.outer(forward_prices, forward_prices) * np.expm1(
                 correlations * np.outer(volatilities, volatilities) * shared_times
             )

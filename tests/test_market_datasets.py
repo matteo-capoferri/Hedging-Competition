@@ -7,7 +7,7 @@ import pandas as pd
 from config import TRAIN
 from preprocessing.market_data import load_market_data
 from preprocessing.options import filter_option_quotes, filter_smile_quotes
-from backtest.run_backtest_leg_hedging import run_backtest_leg_hedging
+from backtest.operational import run_pchip
 from models.black76 import black_76
 
 
@@ -48,12 +48,11 @@ class MarketDatasetTests(unittest.TestCase):
                 market = self.market()
                 legs = dict(put=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None),
                             call=dict(value=0., deltas=np.zeros(2), vegas=np.array([-0.01, 0.]), strike=60.))
-                with patch("backtest.run_backtest_leg_hedging.collar_leg_sensitivities", return_value=legs), \
-                     patch("backtest.run_backtest_leg_hedging.select_option", return_value=None):
-                    result = run_backtest_leg_hedging(
+                with patch("backtest.operational.collar_leg_sensitivities", return_value=legs):
+                    result = run_pchip(
                         [self.day], dict(contracts=("A", "B"), DF=1.), market.spot, {},
                         market.trading_quotes, calibration_quotes=market.calibration_quotes,
-                        marking_quotes=market.marking_quotes)
+                        marking_quotes=market.marking_quotes, liquidate=False)
                 row = result.iloc[0]
                 self.assertEqual(row.held_call_ticker, "C60.0")
                 self.assertGreater(row.held_call_quantity, 0)

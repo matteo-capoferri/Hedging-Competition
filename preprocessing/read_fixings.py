@@ -2,7 +2,7 @@ import numpy as np
 
 
 def read_fixings(observed, spot):
-    """Legge i settlement dei fixing già avvenuti, in ordine di calendario."""
+    """Return the observed fixing settlements in schedule order."""
     observed_prices = np.array([
         spot.at[(row.date, row.future_ticker), "settlement"]
         for row in observed.itertuples(index=False)

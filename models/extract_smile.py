@@ -4,11 +4,11 @@ from models.black76 import implied_volatility
 
 
 def smile_nodes(quotes, *, time=None, skip_invalid=False):
-    """IV medie per strike, ordinate. Il chiamante seleziona data e scadenza.
+    """Invert option quotes and return mean implied volatility by sorted strike.
 
-    time permette al fallback di usare la vita residua effettiva in anni.
-    La calibrazione ordinaria resta rigorosa; il fallback può scartare le IV
-    non invertibili e verifica poi di avere abbastanza strike utilizzabili.
+    Inputs are the selected quotes and, optionally, a common remaining time
+    in years. Set skip_invalid to discard prices that cannot be inverted and
+    nonpositive volatility estimates when constructing a fallback smile.
     """
     nodes = []
     for row in quotes.itertuples(index=False):

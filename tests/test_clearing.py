@@ -4,11 +4,11 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from experiments.benchmark_robustness.lifecycle import UnsupportedSettlement, option_delivery
-from experiments.benchmark_robustness.operational import run_pchip
+from backtest.lifecycle import UnsupportedSettlement
+from backtest.operational import run_pchip
 
 
-class OperationalTests(unittest.TestCase):
+class ClearingTests(unittest.TestCase):
     issue, expiry, later, end = pd.to_datetime(["2020-01-02", "2020-02-13", "2020-02-14", "2020-02-17"])
 
     def tape(self, kind, qty, *, gap=False, future_blocked=False, proxy=False, terminal=False,
@@ -69,7 +69,7 @@ class OperationalTests(unittest.TestCase):
             from types import SimpleNamespace
             final[future] = SimpleNamespace(last_trade_date=self.later,
                                             publication_date=self.end, cash_index=expiry_spot+4.)
-        module = "experiments.benchmark_robustness.operational"
+        module = "backtest.operational"
         with (
             patch(f"{module}.collar_leg_sensitivities", side_effect=greeks),
             patch(f"{module}.mark_option", side_effect=mark),
@@ -125,12 +125,3 @@ class OperationalTests(unittest.TestCase):
         out, direction = self.tape("Call", 1, terminal=True)
         self.assertEqual(out.at[self.expiry, "front"], direction)
         self.assertEqual(out.at[self.expiry, "execution_pnl"], 0.)
-
-    def test_experimental_modes_are_unavailable(self):
-        for mode in ("emergency", "cap2"):
-            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "Unknown strategy"):
-                run_pchip([], {}, None, None, None, mode=mode)
-
-
-if __name__ == "__main__":
-    unittest.main()

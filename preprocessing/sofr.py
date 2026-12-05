@@ -3,7 +3,13 @@ from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
 
 
 def prepare_sofr(csv_path, dates):
-    """Allinea fixing pubblicati e crescita della cassa alle sedute del backtest."""
+    """Align published SOFR rates and realized cash accrual to replay dates.
+
+    Inputs: a CSV of observation dates and SOFR in percent, and the dates
+    at which the replay values the portfolio. Returns a date-indexed table
+    with the last published rate in decimal units and the cash growth factor
+    since the previous replay date.
+    """
     dates = pd.DatetimeIndex(dates)
     data = pd.read_csv(csv_path, parse_dates=["observation_date"], na_values=".")
     if data.observation_date.isna().any() or data.observation_date.duplicated().any():
@@ -26,7 +32,7 @@ def prepare_sofr(csv_path, dates):
     if len(missing):
         raise ValueError(f"{csv_path}: missing SOFR observation on {missing[0].date()}")
 
-    # Un fixing diventa pubblico il giorno lavorativo SOFR successivo.
+    # A fixing becomes public on the following SOFR business day.
     # The observation for the last valuation date is published afterwards.
     # An empty slot at that date can timestamp publication of the previous rate.
     published = fixings.reindex(fixings.index.union([end])) if end in sessions else fixings
@@ -35,7 +41,7 @@ def prepare_sofr(csv_path, dates):
     if known_rate.isna().any():
         raise ValueError("Manca un fixing SOFR già pubblicato alla prima valutazione.")
 
-    # Indice realizzato ACT/360: il fixing del venerdì copre anche il weekend.
+    # Accrue cash on ACT/360; Friday's fixing also applies to the weekend.
     # An accrual endpoint does not require the fixing observed at that endpoint.
     if end > fixings.index[-1]:
         fixings = fixings.reindex(fixings.index.union([end]))
@@ -45,7 +51,7 @@ def prepare_sofr(csv_path, dates):
     if not growth.loc[:end].map(lambda x: x > 0 and x < float("inf")).all():
         raise ValueError(f"{csv_path}: invalid SOFR cash growth")
     cash_index = growth.cumprod()
-    # Interesse semplice tra due fixing, anche se nel mezzo il Brent è aperto.
+    # Apply simple interest between fixings, including intervening Brent sessions.
     calendar = cash_index.index.union(dates)
     cash_index = cash_index.reindex(calendar).interpolate(method="time").loc[dates]
     cash_growth = cash_index / cash_index.shift(1)
@@ -54,6 +60,6 @@ def prepare_sofr(csv_path, dates):
 
 
 def discount_factor(today, payment_date, annual_rate):
-    """Curva piatta al tasso noto, con capitalizzazione giornaliera ACT/360."""
+    """Discount to today at a flat annual rate with daily ACT/360 compounding."""
     remaining_days = (payment_date - today).days
     return (1 + annual_rate / 360) ** (-remaining_days)

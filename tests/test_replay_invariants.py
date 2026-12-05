@@ -1,6 +1,5 @@
 
-"""Independent counterexamples and end-to-end invariants for the delivery."""
-from dataclasses import replace
+"""Independent numerical checks and replay boundary cases."""
 from math import erf, exp, log, sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,35 +8,25 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from . import submission
-from .lifecycle import UnsupportedSettlement, contract_last_trade_dates, option_delivery
-from .operational import run_pchip
-from .audit_fixture import Scenario, build
 from backtest.hedge import rebalance_future
-from config import TEST, TRAIN
+from config import TEST
+from backtest.lifecycle import UnsupportedSettlement, contract_last_trade_dates, option_delivery
+from backtest.operational import run_pchip
 from models.black76 import black_76, implied_volatility
 from models.estimate_delta_beta import estimate_delta_beta
 from preprocessing.market_data import settlement_for
 from preprocessing.sofr import prepare_sofr
 from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
 from pricing.make_collar_pricer_mm import make_collar_pricer_mm
-from pricing.select_vols import select_vols
-from sensitivities.price_deltas_vegas import price_deltas_vegas
+from pricing.select_vols import select_vols, smile_vol
+from reporting.smile_audit import audit_smiles
+from sensitivities.collar_leg_sensitivities import price_deltas_vegas
 
 
-class IndependentDelivery(unittest.TestCase):
-    def test_calendar_from_listed_months(self):
-        for config, first, roll, end, counts in (
-            (TRAIN, "2021-02-01", "2021-02-25", "2021-02-26", [18, 2]),
-            (TEST, "2022-10-03", "2022-10-28", "2022-10-31", [19, 2]),
-        ):
-            schedule = submission.annex_b(config)
-            self.assertEqual(schedule.date.iloc[0], pd.Timestamp(first))
-            self.assertEqual(schedule.date.iloc[-1], pd.Timestamp(end))
-            self.assertEqual(schedule.date[schedule.future_ticker.eq(config.contracts[1])].iloc[0], pd.Timestamp(roll))
-            self.assertEqual(schedule.future_ticker.value_counts().tolist(), counts)
-        cases=pd.DataFrame({"actual_underlying_ticker":["COZ22","COF23","COG23","COH22","COF22"]})
-        expiry=contract_last_trade_dates(None,{"marking_quotes":cases},TEST)
+class ReplayInvariantTests(unittest.TestCase):
+    def test_last_trade_dates_from_listed_months(self):
+        cases = pd.DataFrame({"actual_underlying_ticker": ["COZ22", "COF23", "COG23", "COH22", "COF22"]})
+        expiry = contract_last_trade_dates(cases, TEST)
         self.assertEqual(expiry["COF23"],pd.Timestamp("2022-11-30"))
         self.assertEqual(expiry["COG23"],pd.Timestamp("2022-12-29"))
         self.assertEqual(expiry["COH22"],pd.Timestamp("2022-01-31"))
@@ -84,13 +73,29 @@ class IndependentDelivery(unittest.TestCase):
         spot=pd.DataFrame({"settlement":[91.,93.,400.]},
                   index=pd.MultiIndex.from_tuples([(days[0],"A"),(days[1],"B"),(days[1],"A")]))
         args=dict(contracts=future,schedule=schedule,Kp=70.,Kc=78.,DF=1.)
-        self.assertEqual(price_deltas_vegas(days[-1],"mm",args,spot,{}),(-14.,0.,0.,0.,0.))
+        self.assertEqual(price_deltas_vegas(days[-1], args, spot, {}), (-14., 0., 0., 0., 0.))
 
     def test_single_node_and_bad_smile(self):
         one={"K":[70.],"IV":[.27]}
         self.assertEqual(select_vols(1e40,70.,71.,72.,one,one),(.27,.27))
         with self.assertRaises(ValueError):
             select_vols(70.,70.,71.,72.,{"K":[66.,66.],"IV":[.2,.3]},one)
+
+    def test_pchip_tails_extend_only_one_gap_and_preserve_interior(self):
+        smile = {"K": [50., 60., 70.], "IV": [.2, .3, .4]}
+        self.assertAlmostEqual(smile_vol(65., smile, "pchip"), smile_vol(65., smile, "flat"))
+        self.assertAlmostEqual(smile_vol(45., smile, "pchip"), .15)
+        self.assertAlmostEqual(smile_vol(75., smile, "pchip"), .45)
+        self.assertAlmostEqual(smile_vol(200., smile, "pchip"), .50)
+        self.assertAlmostEqual(smile_vol(1., {"K": [50., 60.], "IV": [.1, .4]}, "pchip"), .1)
+
+    def test_edge_audit_scores_the_same_withheld_nodes_for_both_policies(self):
+        day = pd.Timestamp("2020-01-06")
+        smile = {"K": [50., 60., 70.], "IV": [.2, .3, .4]}
+        audit = audit_smiles({"A": {day: smile}}, pd.DatetimeIndex([day]))
+        self.assertEqual(audit["observations"], 2)
+        self.assertAlmostEqual(audit["flat"]["mae_iv_points"], 10.)
+        self.assertAlmostEqual(audit["pchip"]["rmse_iv_points"], 0.)
 
     def test_valid_side_and_crossed_sides(self):
         for bid,ask,change,pos,pnl in ((50.,np.nan,-2,-2,-2000.),(np.nan,52.,2,2,-2000.),
@@ -131,7 +136,6 @@ class IndependentDelivery(unittest.TestCase):
         dates=pd.to_datetime(["2020-03-16","2020-03-13"])
         with self.assertRaisesRegex(ValueError,"chronological"):
             run_pchip(dates,{},None,None,None)
-        self.assertRaises(ValueError,run_pchip,dates,{},None,None,None,mode="bad")
         opt=pd.Series(dict(expiration=dates[-1],actual_underlying_ticker="A",option_ticker="C",
                            option_type="Call",strike=70.))
         rows=pd.DataFrame(columns=["date","actual_underlying_ticker","option_ticker","settlement_price"])
@@ -139,25 +143,21 @@ class IndependentDelivery(unittest.TestCase):
             option_delivery(opt,1,pd.DataFrame(),rows)
 
     def test_missing_smile_and_first_fixing(self):
-        args,kw,_,_,_=build(Scenario("minimum",sessions=21),718)
-        dates,settings,spot,smiles,quotes=args
-        # First day has a live collar but no eligible smile on any date.
-        with self.assertRaisesRegex(ValueError,"smile disponibile"):
-            run_pchip(dates[:1],settings,spot,{},quotes,liquidate=False)
-        out=run_pchip(dates[:1],settings,spot,smiles,quotes,liquidate=False)
-        self.assertEqual(len(out),1)
-        self.assertTrue(np.isfinite(out.hedged_pnl).all())
-
-    def test_futures_depth_caps_changes_not_inventory(self):
-        args,kw,_,_,_=build(Scenario("minimum",sessions=21),718)
-        dates,settings,*_=args
-        ticker=settings["contracts"][1]
-        cap={(day,ticker):1 for day in dates}
-        out=run_pchip(*args,**kw,future_capacity=cap)
-        self.assertLessEqual(out.second.diff().fillna(out.second.iloc[0]).abs().max(),1)
-        self.assertTrue(out.future_orders_blocked.gt(0).any())
-
-
-if __name__=="__main__":
-    unittest.main()
+        dates = pd.bdate_range("2020-01-06", periods=3)
+        contracts = ("A", "B")
+        schedule = pd.DataFrame({"date": dates[1:], "future_ticker": contracts})
+        settings = dict(contracts=contracts, schedule=schedule, Kp=56., Kc=65.)
+        spot = pd.DataFrame(dict(settlement=60., bid=59.9, ask=60.1),
+                            index=pd.MultiIndex.from_product([dates[:1], contracts]))
+        smiles = {contract: {dates[0]: {"K": [60.], "IV": [.3]}} for contract in contracts}
+        quotes = pd.DataFrame([dict(date=dates[0], option_ticker=contract + "C", option_type="Call",
+                                    actual_underlying_ticker=contract, expiration=pd.Timestamp("2020-04-01"),
+                                    underlying_settlement=60., time_to_expiry_days=86, strike=65.,
+                                    settlement_price=4., option_bid=3.9, option_ask=4.1)
+                               for contract in contracts])
+        with self.assertRaisesRegex(ValueError, "smile disponibile"):
+            run_pchip(dates[:1], settings, spot, {}, quotes, liquidate=False)
+        result = run_pchip(dates[:1], settings, spot, smiles, quotes, liquidate=False)
+        self.assertEqual(len(result), 1)
+        self.assertTrue(np.isfinite(result.hedged_pnl).all())
 

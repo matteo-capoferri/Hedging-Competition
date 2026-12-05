@@ -1,9 +1,11 @@
-"""ICE Brent (B) option delivery and futures-style cash flows."""
+"""ICE Brent option delivery and futures-style cash flows."""
 from dataclasses import dataclass
 import re
 
 import numpy as np
 import pandas as pd
+
+from preprocessing.build_calendar import ice_sessions
 
 
 class UnsupportedSettlement(ValueError):
@@ -20,7 +22,12 @@ def unique(values, name, *, required=False):
 
 
 def future_market(day, ticker, spot, rows):
-    """The proxy quote is sourced only from rows for its own future and date."""
+    """Return (settlement, bid, ask) for the requested future and date.
+
+    Inputs are the date, future ticker, futures settlement table and raw
+    option quote rows. When the future is absent from the settlement table,
+    use the underlying prices from matching option quotes on the same date.
+    """
     if (day, ticker) in spot.index:
         row = spot.loc[(day, ticker)]
         if np.isfinite(row.settlement):
@@ -49,7 +56,13 @@ class Delivery:
 
 
 def option_delivery(option, quantity, spot, expiry_rows):
-    """Net clearing of the option and strike-to-settlement gain is booked once."""
+    """Calculate an option's expiry mark and any resulting futures delivery.
+
+    Inputs are the expired option metadata, signed lot position, futures
+    settlements and raw expiry-day quotes. Returns a Delivery record with
+    the final option value, settlement basis, signed delivered lots and
+    clearing action. Check the published option mark when it is available.
+    """
     date, ticker = option.expiration, option.actual_underlying_ticker
     settlement, _, _ = future_market(date, ticker, spot, expiry_rows)
     if not np.isfinite(option.strike) or option.strike <= 0:
@@ -70,12 +83,10 @@ def option_delivery(option, quantity, spot, expiry_rows):
                     quantity * sign if exercised else 0, published)
 
 
-def contract_last_trade_dates(args, kwargs, config):
-    """ICE monthly Brent futures last trading dates for Bloomberg CO tickers."""
-    from preprocessing.build_calendar import ice_sessions
-
+def contract_last_trade_dates(marking_quotes, config):
+    """Map Bloomberg CO tickers in the raw quotes and configuration to ICE last trading dates."""
     month_codes = "FGHJKMNQUVXZ"
-    tickers = set(kwargs["marking_quotes"].actual_underlying_ticker.dropna()) | set(config.contracts)
+    tickers = set(marking_quotes.actual_underlying_ticker.dropna()) | set(config.contracts)
     result = {}
     for ticker in sorted(tickers):
         match = re.fullmatch(r"CO([FGHJKMNQUVXZ])(\d{2})", ticker)
@@ -94,6 +105,7 @@ def contract_last_trade_dates(args, kwargs, config):
 
 
 def cash_index_table(path):
+    """Validate the optional cash settlement CSV and return its rows keyed by ticker."""
     if path is None:
         return {}
     data = pd.read_csv(path, parse_dates=["last_trade_date", "publication_date"])

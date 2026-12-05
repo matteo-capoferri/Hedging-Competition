@@ -1,64 +1,88 @@
-# HedgingLab | PCHIP normal
+# HedgingLab · Copertura del collar Brent
 
-Python 3.12. Run the commands from the extracted directory. The CSV shipped here
-is the training SOFR effective-date series. Supply the lab's market files via
-the command line. On Windows:
+Il progetto esegue il backtest giornaliero di un collar sul Brent. Il pricing
+usa il moment matching con smile PCHIP. **PCHIP Normal** è il benchmark.
+La variante **liquidity-aware** usa la frequenza e lo spread delle quotazioni
+per scegliere e dimensionare le opzioni e consente riduzioni sulla quota corrente.
 
-    python -m venv .venv
-    .venv\Scripts\python.exe -m pip install -r requirements.txt
-    .venv\Scripts\python.exe -m unittest discover -s tests -v
+## Esecuzione
 
-On Linux/macOS, substitute .venv/bin/python. Training:
+Ambiente verificato con Python 3.14.3. Dalla cartella del repository:
 
-    python -m experiments.benchmark_robustness.submission --config train --mode normal --verify-benchmark --excel TRAIN.xlsx --parquet TRAIN.parquet --sofr data/SOFR.csv --output-dir output/train
+```powershell
+python -m pip install -r requirements.txt
+python main.py --liquidity-aware
+python main.py --mark-audit --verify-benchmark
+python -m unittest discover -s tests -v
+```
 
-Expected score 443806178.109 USD² on all 297 sessions through 2021-02-26.
-The verification tape is used only after trading decisions have been calculated.
+`main.py` avvia PCHIP Normal quando non riceve argomenti. Per il training cerca
+`COJ21_COZ22_historical_series.xlsx` e `unpivoted_bid_offer_train_clean.parquet`
+nella cartella del repository o nella cartella padre. La serie SOFR di training
+è già in `data/SOFR.csv`. Si possono passare `--data-dir` o i percorsi espliciti
+`--excel`, `--parquet` e `--sofr`.
 
-Reserved test after release:
+Il calendario dei fixing di febbraio 2021 usa `COJ21` fino al 25 febbraio
+incluso e `COK21` soltanto venerdì 26 febbraio. Nella configurazione di test
+la stessa regola fa passare da `COZ22` a `COF23` il 31 ottobre 2022.
 
-    python -m experiments.benchmark_robustness.submission --config test --mode normal --excel TEST.xlsx --parquet TEST.parquet --sofr TEST_SOFR.csv --output-dir output/test --one-page-pdf
+Per usare Monte Carlo per lo strike iniziale, il valore giornaliero e le greche:
 
-The front Excel sheet is COJ21 for training and COZ22 for test, with date,
-settlement, bid and ask columns. Parquet columns: date, option_ticker, expiration,
-actual_underlying_ticker, strike, option_type (Put/Call), settlement_price,
-underlying_settlement, time_to_expiry_days, option_bid, option_ask, underlying_bid,
-underlying_ask. For the back future, prices come from the matching underlying
-rows in the Parquet. SOFR columns: observation_date and SOFR (percent, effective
-date). Include the preceding SOFR business day. The included series only covers
-training. Supply the test SOFR data when they are released.
+```powershell
+python main.py --pricing monte-carlo --mc-paths 10000 --mc-seed 42
+```
 
-The test issue is 2021-04-06, October 2022 fixing month, COZ22/COF23, and the score
-ends on 2022-10-31. The 21 fixings roll on 2022-10-28. Later market rows do not
-enter the score. Scores include inception and execution vs settlement. Quotes
-and settlement are interpreted as contemporaneous end-of-day snapshots.
+La simulazione usa coppie di shock antitetici e riutilizza gli stessi scenari
+per gli strike e i bump di prezzo o volatilità. I risultati vanno in
+`output/monte_carlo`. Con `--liquidity-aware` vengono salvati in
+`output/monte_carlo_liquidity_aware`.
 
-The file output/test/hedging_score.pdf contains the required single page.
-submission_daily.csv preserves inventory, daily P&L, and execution diagnostics.
-submission.json gives the score and final inventory. Inspect fully_closed,
-terminal_positions and terminal_open_options. Offsetting orders must have
-executable quotes. Open inventory is marked through the cutoff. ICE settlements
-published later never retroactively enter that score.
+Per provare il prolungamento cubico PCHIP ai bordi dello smile del collar:
 
-If applicable supply an ICE monthly Brent futures cash-index file with
---final-future-settlements ICE_index.csv. Columns: ticker, last_trade_date,
-publication_date, cash_index. A necessary missing final settlement triggers
-an explicit error if the future stays open after its last trade during the
-scored window. The replay assumes standard ITM automatic assignment and absence
-of early or discretionary exercise and EFP delivery. Some daily option marks
-are inferred from same-expiry options when the settlement is unavailable.
-Funding uses daily SOFR ACT/360, and the collar discount proxy is flat at the
-last published overnight SOFR. Proxy futures are never opened voluntarily,
-but a future delivered by assignment may be offset with a current quote.
+```powershell
+python main.py --liquidity-aware --smile-extrapolation pchip
+```
 
-The delivery engine and CLI support normal mode. Emergency, cap2 and other
-experimental strategies and their tests are on research/hedging-experiments.
-The normal option-risk diagnostics are retained for audit comparisons.
-No depth is inferred from historical bid/ask quotes.
+Il polinomio terminale viene prolungato per una sola distanza fra nodi. La
+prova salva i risultati in `output/liquidity_aware_pchip_tails`. Il riepilogo
+confronta le code piatte e cubiche sugli strike estremi esclusi, in punti
+percentuali di volatilità. I mark teorici Black-76 delle opzioni di copertura
+sono conteggiati per coppia ticker-seduta e riportati a parte.
 
-The Git layout is a flat extraction of the audited runtime. The original source
-commit was c23884c502d7ee558b8b136a13aad366b7d1ec15. The audited distribution ZIP
-has SHA-256 aa658ab8eb38cc2f843e01d087759b008ca2a33bb47b3a17fe15a18c4082babd.
-Neither the nested archive nor a Git checkout is a runtime dependency.
-The optional frozen tape can be placed at output/futures_overlay/benchmark_daily.csv
-for a daily reconciliation with --verify-benchmark.
+Per il test riservato occorrono i dati del periodo 6 aprile 2021–31 ottobre 2022:
+
+```powershell
+python main.py --config test --liquidity-aware --excel TEST.xlsx --parquet TEST.parquet --sofr TEST_SOFR.csv
+```
+
+L'Excel contiene il primo future (`COJ21` o `COZ22`), con data, settlement,
+bid e ask. Il Parquet contiene l'anagrafica delle opzioni, settlement e bid/ask
+dell'opzione e del suo sottostante, oltre ai giorni residui a scadenza. La serie
+SOFR deve includere l'osservazione lavorativa precedente all'emissione.
+`--final-future-settlements` accetta il cash index ufficiale ICE per futures
+ancora aperti dopo l'ultima seduta. Il CSV richiede `ticker`, `last_trade_date`,
+`publication_date` e `cash_index`.
+
+## Risultati e report
+
+I replay scrivono `submission.json` e `submission_daily.csv`. Le opzioni di
+training sopra usano `output/liquidity_aware` e `output/benchmark_mark_audit`.
+I risultati del test hanno cartelle separate. `--output-dir` consente di
+scegliere un percorso esplicito.
+
+L'audit confronta settlement e prezzi Black-76 stimati lasciando fuori il ticker
+valutato, poi stima la sensibilità del P&L ai mark mancanti con operazioni fisse.
+Per il report completo, apri `report/report.tex` e usa in VS Code **Terminale →
+Esegui attività → LaTeX: compila report**. Su Windows lo stesso comando è:
+
+```powershell
+powershell -NoProfile -File report/build.ps1
+```
+
+Il PDF in inglese viene scritto in `report/hedginglab-liquidity-aware.pdf`.
+Il sorgente usa il logo e le figure vettoriali in `report/figures`. Per rigenerare
+le figure e i numeri del report, esegui il benchmark con `--mark-audit`, la
+variante `--liquidity-aware` con entrambe le code dello smile e il replay con
+`--pricing monte-carlo`, poi esegui `python -m report.generate_figures`.
+`--runs-dir` permette di usare una cartella alternativa con questi quattro replay
+generati con il calendario corrente.

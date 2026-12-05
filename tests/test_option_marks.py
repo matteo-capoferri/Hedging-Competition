@@ -5,7 +5,7 @@ import pandas as pd
 
 from backtest.option_marks import mark_option, model_option_quote, mark_diagnostics
 from models.black76 import black_76
-from tests.validate_option_marks import validate_option_marks, validation_summary
+from reporting.mark_audit import settlement_errors
 
 
 class OptionMarkTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class OptionMarkTests(unittest.TestCase):
         result = mark_diagnostics({'C60.0': mark}, {'put': 'C60.0'}, {'put': None})
         self.assertEqual(result['model_option_marks'], 1)
 
-    def test_validation_hides_target_and_measures_consecutive_changes(self):
+    def test_audit_hides_target_before_measuring_error(self):
         tomorrow = self.today + pd.Timedelta(days=1)
         second = self.quotes.copy()
         second['date'] = tomorrow
@@ -89,9 +89,6 @@ class OptionMarkTests(unittest.TestCase):
         raw.loc[(raw.option_ticker == 'C60.0') & (raw.date == tomorrow), 'settlement_price'] += 1.
         spot = pd.concat([self.spot, pd.DataFrame({'settlement': [60.]},
                          index=pd.MultiIndex.from_tuples([(tomorrow, 'A')]))])
-        result = validate_option_marks(quotes, raw, spot, {'C60.0'}, [self.today, tomorrow])
-        self.assertAlmostEqual(result.price_error.iloc[0], 0., places=9)
-        self.assertAlmostEqual(result.change_error.iloc[1], -1., places=9)
-        summary = validation_summary(result)
-        self.assertEqual(summary['failed_estimates'], 0)
-        self.assertAlmostEqual(summary['all']['change_rmse'], 1.)
+        days = pd.DataFrame(index=[self.today, tomorrow])
+        errors = settlement_errors(days, spot, raw, quotes, ('A', 'B'))
+        np.testing.assert_allclose(errors[False], [0., 1.], atol=1e-9)

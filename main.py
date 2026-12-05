@@ -1,70 +1,70 @@
+"""Run the Brent collar backtest from market data to results."""
 
-import numpy as np
 import pandas as pd
 
-from models.estimate_rho import estimate_rho
-from models.extract_smile import extract_smile
-from preprocessing.build_calendar import build_calendar, fixing_schedule, ice_sessions
-from preprocessing.market_data import load_market_data
+from backtest.lifecycle import cash_index_table, contract_last_trade_dates
+from backtest.operational import run_pchip
+from backtest.submission import (export_results, load_market, output_directory, parse_arguments,
+                                 summarize, verify_training_score)
 from preprocessing.sofr import prepare_sofr
-from pricing.calculate_collar_strike import calculate_collar_strike
-from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
+from reporting.console import print_inception, print_results
+from reporting.mark_audit import audit_option_marks
+from reporting.smile_audit import audit_smiles
 
 
-def load_market(config, *, compare_mc=False, through=None):
-    paths = {"--parquet": config.parquet, "--excel": config.excel, "--sofr": config.sofr}
-    missing = [flag for flag, path in paths.items() if path is None or not path.is_file()]
-    if missing:
-        raise ValueError(f"Provide an existing file for {', '.join(missing)}")
+def main(argv=None):
+    """Run the requested hedge replay and write its daily ledger and score.
 
-    issue, contracts = config.emission_date, config.contracts
-    schedule = fixing_schedule(config)
-    _, future, steps = build_calendar(issue, contracts, schedule)
-    last = schedule.date.iloc[-1]
-    end = last if through is None else min(pd.Timestamp(through), last)
-    dates = ice_sessions(issue, end)
-    if dates.empty or dates[0] != issue or dates[-1] != end:
-        raise ValueError(f"Replay endpoints must be ICE sessions: {issue} to {end}")
-    market = load_market_data(config, through=end)
-    spot = market.spot
-    required = pd.MultiIndex.from_product([dates, contracts])
-    prices = spot.settlement.reindex(required)
-    needed = prices.index.get_level_values(0) <= config.front_expiry
-    needed |= prices.index.get_level_values(1) != contracts[0]
-    invalid = prices.index[needed & (~np.isfinite(prices) | (prices <= 0))]
-    if len(invalid):
-        raise ValueError(f"Missing or invalid futures settlement: {invalid[0]}")
-    sofr = prepare_sofr(config.sofr, dates)
+    Input: a list of CLI arguments, or None to read the command line.
+    Output: no return value. The CSV ledger and JSON summary are written to
+    the selected output directory.
+    """
+    # 1. Choose the dataset, pricing method and hedge rules.
+    parser, args, config = parse_arguments(argv)
+    audit_requested = args.mark_audit or args.liquidity_aware
 
-    calibration_quotes = market.calibration_quotes.loc[market.calibration_quotes.date <= last]
-    trading_quotes = market.trading_quotes.loc[market.trading_quotes.date <= last]
-    marking_quotes = market.marking_quotes.loc[market.marking_quotes.date <= last]
-    smiles = extract_smile(calibration_quotes.loc[
-        calibration_quotes.actual_underlying_ticker.isin(contracts)])
-    for ticker in contracts:
-        if issue not in smiles.get(ticker, {}):
-            raise ValueError(f"Missing initial smile for {ticker} on {issue.date()}")
-    inputs = (*(spot.at[(issue, c), "settlement"] for c in contracts),
-              smiles, issue, contracts, future, steps, config.call_strike)
-    rho = estimate_rho(issue, spot, contracts)
-    strike = calculate_collar_strike_mm(*inputs, correlation=rho)
-    if compare_mc:
-        mc = calculate_collar_strike(*inputs, correlation=rho, n_paths=100_000, seed=42)
-        print(f"Kput MC: {mc:.12f} | Kput MM: {strike:.12f}")
+    try:
+        # 2. Load futures and options, build the fixing calendar and find the zero-cost strike.
+        dates, settings, market, smiles = load_market(config, pricing=args.pricing,
+                                                      mc_paths=args.mc_paths, mc_seed=args.mc_seed,
+                                                      smile_extrapolation=args.smile_extrapolation)
+        print_inception(config, settings, dates, args.liquidity_aware)
 
-    settings = dict(Kp=strike, Kc=config.call_strike, contracts=contracts, schedule=schedule)
-    return (dates, settings, spot, smiles, trading_quotes), dict(
-        sofr=sofr, payment_date=last, marking_quotes=marking_quotes,
-        calibration_quotes=calibration_quotes,
-        barrels=config.notional, lot_size=config.lot_size)
+        # 3. Prepare the cash accrual factors and contract settlement data.
+        sofr = prepare_sofr(config.sofr, dates)
+        cash_days = pd.date_range(dates[0], dates[-1])
+        cash_index = prepare_sofr(config.sofr, cash_days).cash_growth.cumprod()
+        final_futures = cash_index_table(args.final_future_settlements)
+        last_trade_dates = contract_last_trade_dates(market.marking_quotes, config)
 
+        # 4. Replay each session and record positions, fills and P&L.
+        daily = run_pchip(
+            dates, settings, market.spot, smiles, market.trading_quotes,
+            sofr=sofr, payment_date=dates[-1], barrels=config.notional, lot_size=config.lot_size,
+            marking_quotes=market.marking_quotes, calibration_quotes=market.calibration_quotes,
+            final_futures=final_futures, last_trade_dates=last_trade_dates, event_cash_index=cash_index,
+            liquidity_aware=args.liquidity_aware, audit_marks=audit_requested,
+        )
 
-def cli(default_output=None):
-    """Run the audited normal entry point."""
-    from experiments.benchmark_robustness.submission import main
+        # 5. Check withheld smile edges and, if requested, stress theoretical marks at fixed fills.
+        smile_audit = audit_smiles(smiles, dates)
+        mark_audit = None
+        if audit_requested:
+            mark_audit = audit_option_marks(daily, market.spot, market.marking_quotes, market.calibration_quotes,
+                                            config.contracts, config.lot_size, sofr.cash_growth, cash_index)
 
-    main()
+        # 6. Compute the score and verify the benchmark before exporting the results.
+        report = summarize(args.config, config, settings, daily, args.liquidity_aware,
+                           mark_audit=mark_audit, smile_audit=smile_audit)
+        verify_training_score(args, config, report["mse"])
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    output = args.output_dir or output_directory(args.config, args.liquidity_aware, audit_requested,
+                                                  args.pricing, args.smile_extrapolation)
+    export_results(output, daily, report)
+    print_results(report, output)
 
 
 if __name__ == "__main__":
-    cli()
+    main()

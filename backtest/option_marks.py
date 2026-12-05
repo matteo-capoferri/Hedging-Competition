@@ -1,4 +1,4 @@
-"""Valorizzazione comune: settlement corrente, altrimenti Black sullo smile di oggi."""
+"""Mark options using the current settlement or a same-day Black-76 estimate."""
 import numpy as np
 import pandas as pd
 
@@ -7,11 +7,15 @@ from models.extract_smile import smile_nodes
 
 
 def model_option_quote(today, option, daily_quotes, spot):
-    """Stima senza il ticker da valutare, solo con stesso future/scadenza e data.
+    """Estimate an option settlement from at least two neighboring strikes.
 
-    Almeno due strike distinti; fuori dal supporto si usa la IV dell'estremo,
-    segnalando l'estrapolazione. Nessun riporto di IV da date precedenti.
-    La riga restituita serve ai Greeks e al mark, MAI all'esecuzione.
+    Inputs are the valuation date, option metadata, calibration quotes and
+    futures settlements. The smile uses same-day quotes on the same future
+    and expiry, excluding the target ticker. Outside the strike range, use
+    the nearest endpoint volatility and flag extrapolation.
+
+    Returns a quote row with a modeled settlement and implied volatility.
+    Its bid and ask are empty because the estimate is only a valuation input.
     """
     today = pd.Timestamp(today)
     underlying = option['actual_underlying_ticker']
@@ -50,11 +54,13 @@ def model_option_quote(today, option, daily_quotes, spot):
 
 
 def mark_option(today, option, daily_quotes, daily_market, spot):
-    """Restituisce mark e riga per i Greeks, mantenendo separata la provenienza.
+    """Separate the option settlement and execution quote from its Greeks input.
 
-    date = data di valutazione; quote_date = data della riga di mercato reale.
-    I bid/ask sono SEMPRE correnti e non vengono completati da righe storiche.
-    Un mark teorico simula anche il regolamento futures-style: non è cash osservato.
+    Inputs are the valuation date, option metadata, calibration and raw market
+    quotes, and futures settlements. Returns (mark, greek_quote). The mark
+    keeps the current raw bid and ask, records their date in quote_date and
+    uses a model settlement only when the observed settlement is missing.
+    The Greeks input comes from the calibration table or the same-day model.
     """
     today = pd.Timestamp(today)
     ticker = option['option_ticker']
@@ -83,9 +89,12 @@ def mark_option(today, option, daily_quotes, daily_market, spot):
 
 
 def mark_diagnostics(marks, previous, held):
-    """Include anche posizioni chiuse oggi, che hanno generato MTM prima della chiusura."""
+    """Count modeled marks and extrapolated IVs for both inherited and closing holdings."""
     used = {ticker for ticker in (*previous.values(), *held.values()) if ticker is not None}
+    modeled = {ticker for ticker in used if marks[ticker]['mark_source'] == 'model'}
     return {
-        'model_option_marks': sum(marks[t]['mark_source'] == 'model' for t in used),
+        'market_option_marks': len(used - modeled),
+        'model_option_marks': len(modeled),
+        'model_option_marks_outside_range': sum(bool(marks[t]['iv_extrapolated']) for t in modeled),
         'extrapolated_option_ivs': sum(bool(marks[t]['iv_extrapolated']) for t in used),
     }

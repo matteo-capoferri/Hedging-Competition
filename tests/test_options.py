@@ -21,13 +21,13 @@ class QuoteFilterTests(unittest.TestCase):
     def test_selection_allows_five_days_and_ten_percent_band(self):
         today = pd.Timestamp("2021-01-04")
         quote = pd.DataFrame([dict(date=today, actual_underlying_ticker="A",
-            option_ticker="call", expiration=today + pd.Timedelta(days=5),
+            option_ticker="call", option_type="Call", expiration=today + pd.Timedelta(days=5),
             strike=109., underlying_settlement=100., option_bid=1., option_ask=1.1)])
-        self.assertEqual(select_option(today, "A", quote).option_ticker, "call")
-        self.assertEqual(select_option(today, "A", quote, quote.iloc[0]).option_ticker, "call")
+        self.assertEqual(select_option(today, "A", quote, option_type="Call").option_ticker, "call")
+        self.assertEqual(select_option(today, "A", quote, quote.iloc[0], option_type="Call").option_ticker, "call")
         for invalid in (quote.assign(strike=111.),
                         quote.assign(expiration=today + pd.Timedelta(days=4))):
-            self.assertIsNone(select_option(today, "A", invalid))
+            self.assertIsNone(select_option(today, "A", invalid, option_type="Call"))
 
     def test_prices_at_intrinsic_value_are_excluded(self):
         quotes = pd.DataFrame({

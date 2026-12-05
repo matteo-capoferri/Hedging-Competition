@@ -1,8 +1,5 @@
-import pandas as pd
-
-
-def filter_option_quotes(quotes, min_mid=0.05, max_relative_spread=0.50):
-    """Seleziona le opzioni in vita con un mercato sufficientemente liquido."""
+def filter_option_quotes(quotes):
+    """Keep live option quotes with a valid bid/ask and acceptable mid and spread."""
     days = quotes["time_to_expiry_days"]
     bid = quotes["option_bid"]
     ask = quotes["option_ask"]
@@ -14,12 +11,15 @@ def filter_option_quotes(quotes, min_mid=0.05, max_relative_spread=0.50):
     ask = quotes["option_ask"]
     mid = (bid + ask) / 2
     spread = ask - bid
-    enough_premium = (mid > 0) & (mid >= min_mid)
-    return quotes.loc[enough_premium & (spread <= max_relative_spread * mid)].copy()
+    return quotes.loc[mid.ge(.05) & spread.le(.50 * mid)].copy()
 
 
 def filter_smile_quotes(quotes):
-    """Seleziona strike, future e settlement validi per la volatilità implicita."""
+    """Return quotes whose futures, strikes and settlements support IV inversion.
+
+    Settlement prices must lie above intrinsic value and below the Black-76
+    upper bound for the option type.
+    """
     strike = quotes["strike"]
     future = quotes["underlying_settlement"]
     price = quotes["settlement_price"]
@@ -27,19 +27,10 @@ def filter_smile_quotes(quotes):
     valid_inputs = (strike > 0) & (strike < float("inf"))
     valid_inputs &= (future > 0) & (future < float("inf"))
 
-    intrinsic = pd.Series(0.0, index=quotes.index)
-    upper = pd.Series(0.0, index=quotes.index)
-
-    calls = quotes["option_type"] == "Call"
-    puts = quotes["option_type"] == "Put"
-
-    intrinsic.loc[calls] = future.loc[calls] - strike.loc[calls]
-    upper.loc[calls] = future.loc[calls]
-
-    intrinsic.loc[puts] = strike.loc[puts] - future.loc[puts]
-    upper.loc[puts] = strike.loc[puts]
-
-    intrinsic.loc[intrinsic < 0] = 0
+    calls = quotes.option_type.eq("Call")
+    puts = quotes.option_type.eq("Put")
+    intrinsic = (future - strike).where(calls, strike - future).clip(lower=0.)
+    upper = future.where(calls, strike)
 
     quotes = quotes.loc[
         valid_inputs
